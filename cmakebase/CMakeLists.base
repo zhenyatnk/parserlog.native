@@ -45,6 +45,9 @@ set(${_project_name}_${_component_name}_VERSION ${${_project_name}_${_component_
 set(${_project_name}_${_component_name}_TARGET_LIBRARIES ${_target_libraries}
     CACHE INTERNAL "${_project_name}_${_component_name} target libraries.")
 
+set(${_project_name}_${_component_name}_TARGET_LIBRARIES_TEST ${_target_libraries_test}
+    CACHE INTERNAL "${_project_name}_${_component_name} test target libraries.")
+
 # Disable compilation for private sources.
 set_source_files_properties(${${_project_name}_${_component_name}_PRIVATE_SOURCES}
                             PROPERTIES HEADER_FILE_ONLY TRUE)
@@ -146,10 +149,16 @@ if(${_project_name}_${_component_name}_TESTS)
     #
     # Link a test target to given libraries.
     #
+    if("${${_project_name}_${_component_name}_component_type}" STREQUAL "library")
+        set(_test_component_link ${_project_name}_${_component_name})
+    else()
+        set(_test_component_link)
+    endif()
     target_link_libraries(
         ${_project_name}_${_component_name}_test
         ${CMAKE_THREAD_LIBS_INIT}
-        ${_project_name}_${_component_name}
+        ${_test_component_link}
+        ${${_project_name}_${_component_name}_TARGET_LIBRARIES_TEST}
         gmock
         gtest)
 

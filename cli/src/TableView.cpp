@@ -1,0 +1,368 @@
+#include <cli/TableView.hpp>
+
+#include <algorithm>
+#include <cstddef>
+
+namespace parserlog {
+namespace native {
+namespace cli {
+
+namespace {
+
+std::size_t utf8CharLength(unsigned char c)
+{
+    if (c < 0x80)
+        return 1;
+    if ((c & 0xE0) == 0xC0)
+        return 2;
+    if ((c & 0xF0) == 0xE0)
+        return 3;
+    if ((c & 0xF8) == 0xF0)
+        return 4;
+    return 1;
+}
+
+int textWidth(const std::string &text)
+{
+    int width = 0;
+    std::size_t pos = 0;
+    while (pos < text.size())
+    {
+        const std::size_t len = std::min(utf8CharLength(static_cast<unsigned char>(text[pos])), text.size() - pos);
+        pos += len;
+        ++width;
+    }
+    return width;
+}
+
+std::string truncateText(const std::string &text, int maxWidth)
+{
+    if (maxWidth <= 0)
+        return std::string();
+    int width = 0;
+    std::size_t pos = 0;
+    while (pos < text.size() && width < maxWidth)
+    {
+        const std::size_t len = std::min(utf8CharLength(static_cast<unsigned char>(text[pos])), text.size() - pos);
+        pos += len;
+        ++width;
+    }
+    return text.substr(0, pos);
+}
+
+void appendSegment(StyledLine &line, const std::string &text, TextStyle style)
+{
+    if (text.empty())
+        return;
+    if (!line.empty() && line.back().style == style)
+        line.back().text += text;
+    else
+        line.push_back(StyledSegment{text, style});
+}
+
+void appendPaddedCell(StyledLine &line, const std::string &text, int width, bool alignRight, TextStyle style)
+{
+    if (width <= 0)
+        return;
+    std::string visible = truncateText(text, width);
+    const int visibleWidth = textWidth(visible);
+    const int padding = width - visibleWidth;
+    if (alignRight)
+    {
+        appendSegment(line, std::string(static_cast<std::size_t>(padding), ' '), style);
+        appendSegment(line, visible, style);
+    }
+    else
+    {
+        appendSegment(line, visible, style);
+        appendSegment(line, std::string(static_cast<std::size_t>(padding), ' '), style);
+    }
+}
+
+int estimateTimeWidth(const std::string &format)
+{
+    int width = 0;
+    for (std::size_t i = 0; i < format.size(); ++i)
+    {
+        if (format[i] != '%')
+        {
+            ++width;
+            continue;
+        }
+        if (i + 1 >= format.size())
+        {
+            ++width;
+            break;
+        }
+        const char spec = format[++i];
+        switch (spec)
+        {
+        case 'H':
+        case 'I':
+        case 'M':
+        case 'S':
+        case 'm':
+        case 'd':
+        case 'y':
+        case 'p':
+            width += 2;
+            break;
+        case 'Y':
+            width += 4;
+            break;
+        case 'T':
+            width += 8;
+            break;
+        case '%':
+            width += 1;
+            break;
+        default:
+            width += 2;
+            break;
+        }
+    }
+    return std::max(8, width);
+}
+
+std::vector<MatchSpan> spanListFor(const std::string &text, const SearchMatcher *matcher)
+{
+    if (!matcher || matcher->isEmpty())
+        return std::vector<MatchSpan>();
+    return matcher->findMatchSpans(text.data(), text.size());
+}
+
+} // namespace
+
+std::vector<int> TableLayout::columnWidths() const
+{
+    std::vector<int> widths;
+    if (hasMarkColumn)
+        widths.push_back(markWidth);
+    widths.push_back(numberWidth);
+    widths.push_back(timeWidth);
+    widths.push_back(threadWidth);
+    widths.push_back(typeWidth);
+    widths.push_back(componentWidth);
+    widths.push_back(textWidth);
+    return widths;
+}
+
+TableView::TableView(const LogDocument &document)
+    : m_Document(document), m_Formatter(document)
+{
+}
+
+TableLayout TableView::layoutFor(int terminalWidth, bool showMarkColumn) const
+{
+    TableLayout layout;
+    layout.width = std::max(1, terminalWidth);
+    layout.hasMarkColumn = showMarkColumn;
+    layout.markWidth = showMarkColumn ? 1 : 0;
+
+    const std::uint64_t totalLines = std::max<std::uint64_t>(1, m_Document.physicalLineCount());
+    int numberWidth = static_cast<int>(std::to_string(totalLines).size());
+    numberWidth = std::max(2, std::min(9, numberWidth));
+    layout.numberWidth = numberWidth;
+    layout.timeWidth = estimateTimeWidth(m_Document.config().timeFormat);
+    layout.threadWidth = std::max(6, std::min(16, static_cast<int>(m_Document.config().threadPrefix.size()) + 8));
+    layout.typeWidth = 8;
+    layout.componentWidth = 10;
+
+    layout.columnCount = showMarkColumn ? 7 : 6;
+    const int separators = layout.columnCount - 1;
+    int fixed = layout.markWidth + layout.numberWidth + layout.timeWidth + layout.threadWidth +
+                layout.typeWidth + layout.componentWidth;
+
+    auto shrink = [&](int &column, int minimum) {
+        while (fixed + separators > layout.width && column > minimum)
+        {
+            --column;
+            --fixed;
+        }
+    };
+    shrink(layout.componentWidth, 0);
+    shrink(layout.typeWidth, 0);
+    shrink(layout.threadWidth, 0);
+    shrink(layout.timeWidth, 0);
+    shrink(layout.numberWidth, 1);
+    shrink(layout.markWidth, 0);
+    layout.textWidth = std::max(0, layout.width - fixed - separators);
+    return layout;
+}
+
+StyledLine TableView::formatRow(const LineView &line, const TableLayout &layout, bool selected, bool marked,
+                                const SearchMatcher *matcher, int textScrollOffset) const
+{
+    LineCells cells = m_Formatter.cellsFor(line);
+    sanitizeInPlace(cells.time);
+    sanitizeInPlace(cells.thread);
+    sanitizeInPlace(cells.type);
+    sanitizeInPlace(cells.component);
+    sanitizeInPlace(cells.text);
+
+    const TextStyle baseStyle = selected ? TextStyle::Selected : TextStyle::Normal;
+    const TextStyle highlightStyle = selected ? TextStyle::SelectedHighlight : TextStyle::Highlight;
+
+    StyledLine row;
+    int columnIndex = 0;
+    const int columnCount = layout.columnCount;
+    auto addSeparator = [&]() {
+        if (columnIndex + 1 < columnCount)
+            appendSegment(row, " ", baseStyle);
+        ++columnIndex;
+    };
+
+    if (layout.hasMarkColumn)
+    {
+        const TextStyle markerStyle = marked ? TextStyle::Mark : baseStyle;
+        appendPaddedCell(row, marked ? "*" : " ", layout.markWidth, false, markerStyle);
+        addSeparator();
+    }
+    appendPaddedCell(row, std::to_string(line.lineNumber), layout.numberWidth, true, baseStyle);
+    addSeparator();
+    appendPaddedCell(row, cells.time, layout.timeWidth, false, baseStyle);
+    addSeparator();
+    appendPaddedCell(row, cells.thread, layout.threadWidth, false, baseStyle);
+    addSeparator();
+    appendPaddedCell(row, cells.type, layout.typeWidth, false, baseStyle);
+    addSeparator();
+    appendPaddedCell(row, cells.component, layout.componentWidth, false, baseStyle);
+    addSeparator();
+
+    // Text column with lazy match spans and truncation that keeps styles.
+    StyledLine textSegments;
+    const std::vector<MatchSpan> spans = spanListFor(cells.text, matcher);
+    std::size_t position = 0;
+    auto emitNormal = [&](std::size_t begin, std::size_t end) {
+        if (end > begin)
+            appendSegment(textSegments, cells.text.substr(begin, end - begin), baseStyle);
+    };
+    for (const MatchSpan &span : spans)
+    {
+        if (span.offset > cells.text.size())
+            break;
+        const std::size_t start = span.offset;
+        std::size_t end = std::min(cells.text.size(), span.offset + span.length);
+        if (end <= start)
+            continue;
+        if (start > position)
+            emitNormal(position, start);
+        const std::size_t from = std::max(start, position);
+        if (end > from)
+            appendSegment(textSegments, cells.text.substr(from, end - from), highlightStyle);
+        position = std::max(position, end);
+    }
+    emitNormal(position, cells.text.size());
+
+    StyledLine visibleText = textScrollOffset > 0
+                                 ? sliceLine(textSegments, textScrollOffset, layout.textWidth)
+                                 : truncateLine(textSegments, layout.textWidth);
+    const int visibleWidth = textWidth(plainText(visibleText));
+    const int padding = std::max(0, layout.textWidth - visibleWidth);
+    if (padding > 0)
+        appendSegment(visibleText, std::string(static_cast<std::size_t>(padding), ' '), baseStyle);
+    for (const auto &segment : visibleText)
+        appendSegment(row, segment.text, segment.style);
+    ++columnIndex;
+
+    return truncateLine(row, layout.width);
+}
+
+int TableView::textColumnWidth(const LineView &line) const
+{
+    LineCells cells = m_Formatter.cellsFor(line);
+    sanitizeInPlace(cells.text);
+    return textWidth(cells.text);
+}
+
+std::string TableView::plainText(const StyledLine &line)
+{
+    std::string text;
+    for (const auto &segment : line)
+        text += segment.text;
+    return text;
+}
+
+StyledLine TableView::styledText(const std::string &text, TextStyle style, int maxWidth)
+{
+    StyledLine line;
+    if (maxWidth <= 0)
+        return line;
+    appendSegment(line, truncateText(text, maxWidth), style);
+    return line;
+}
+
+StyledLine TableView::truncateLine(const StyledLine &line, int maxWidth)
+{
+    StyledLine result;
+    if (maxWidth <= 0)
+        return result;
+    int used = 0;
+    for (const auto &segment : line)
+    {
+        if (used >= maxWidth)
+            break;
+        std::string remaining;
+        std::size_t pos = 0;
+        int width = 0;
+        while (pos < segment.text.size() && used + width < maxWidth)
+        {
+            const std::size_t len = std::min(utf8CharLength(static_cast<unsigned char>(segment.text[pos])),
+                                             segment.text.size() - pos);
+            remaining.append(segment.text, pos, len);
+            pos += len;
+            ++width;
+        }
+        if (!remaining.empty())
+            appendSegment(result, remaining, segment.style);
+        used += width;
+    }
+    return result;
+}
+
+StyledLine TableView::sliceLine(const StyledLine &line, int startColumn, int maxWidth)
+{
+    StyledLine result;
+    if (maxWidth <= 0)
+        return result;
+    int skipped = 0;
+    int used = 0;
+    for (const auto &segment : line)
+    {
+        if (used >= maxWidth)
+            break;
+        std::string remaining;
+        std::size_t pos = 0;
+        while (pos < segment.text.size() && used < maxWidth)
+        {
+            const std::size_t len = std::min(utf8CharLength(static_cast<unsigned char>(segment.text[pos])),
+                                             segment.text.size() - pos);
+            if (skipped < startColumn)
+            {
+                ++skipped;
+                pos += len;
+                continue;
+            }
+            remaining.append(segment.text, pos, len);
+            pos += len;
+            ++used;
+        }
+        if (!remaining.empty())
+            appendSegment(result, remaining, segment.style);
+    }
+    return result;
+}
+
+void TableView::sanitizeInPlace(std::string &text)
+{
+    for (char &c : text)
+    {
+        const unsigned char uc = static_cast<unsigned char>(c);
+        if (uc < 0x20 || uc == 0x7F)
+            c = ' ';
+    }
+}
+
+} // namespace cli
+} // namespace native
+} // namespace parserlog
