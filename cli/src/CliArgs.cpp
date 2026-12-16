@@ -1,0 +1,133 @@
+#include <cli/CliArgs.hpp>
+
+#include <sstream>
+
+namespace parserlog {
+namespace native {
+namespace cli {
+
+std::string usageText()
+{
+    return "Использование: parserlog.native_cli [--config <путь>] <файл лога>\n";
+}
+
+std::string helpText()
+{
+    std::ostringstream out;
+    out << usageText();
+    out << "\n"
+        << "Интерактивный просмотрщик файлов трассировочного лога.\n"
+        << "\n"
+        << "Аргументы:\n"
+        << "  <файл лога>            Путь к файлу лога (ровно один позиционный аргумент).\n"
+        << "\n"
+        << "Опции:\n"
+        << "  -h, --help             Показать эту справку и выйти.\n"
+        << "  --config <путь>        JSON-файл со схемой формата лога. Указывается\n"
+        << "                         не более одного раза; файл должен существовать\n"
+        << "                         и проходить проверку схемы.\n"
+        << "\n"
+        << "Выбор конфигурации:\n"
+        << "  1. Если задан --config, используется только этот файл.\n"
+        << "  2. Иначе при наличии используется parserlog.config.json рядом с\n"
+        << "     исполняемым файлом (ошибка в этом файле не игнорируется).\n"
+        << "  3. Иначе используется встроенный формат.\n"
+        << "\n"
+        << "Горячие клавиши:\n"
+        << "  /                      Начать ввод шаблона поиска (regex ECMAScript) с\n"
+        << "                         подстановкой последнего применённого шаблона;\n"
+        << "                         клавиша распознаётся независимо от раскладки.\n"
+        << "                         Пустой шаблон совпадает со всеми строками.\n"
+        << "  Shift+/                Начать ввод шаблона с пустой строки (очистить\n"
+        << "                         подставленный прежний шаблон).\n"
+        << "                         В режиме ввода вводит символ (например, '?').\n"
+        << "  Enter                  Применить введённый шаблон.\n"
+        << "  Esc                    Отменить ввод; в обычном режиме сбросить поиск.\n"
+        << "  r                      Сброс поиска, результатов, выделения, окружения и пометок.\n"
+        << "  Up/Down, k/j           Перейти к предыдущей/следующей найденной строке.\n"
+        << "  PgUp/PgDn              Перейти на экран вверх/вниз.\n"
+        << "  Home/End, g/G          Перейти к первой/последней найденной строке.\n"
+        << "  n/N                    Перейти к следующей/предыдущей найденной строке (по кругу).\n"
+        << "  Left/Right             Прокрутить колонку текста по горизонтали на один символ.\n"
+        << "  t                      Переключить окружение: все потоки / поток выделенной строки.\n"
+        << "  Ctrl+C                 Скопировать исходный текст текущих до 11 строк окружения.\n"
+        << "  Ctrl+M                 Пометить/снять пометку текущей найденной группы.\n"
+        << "  Ctrl+Shift+C           Скопировать все помеченные группы в порядке файла\n"
+        << "                         с разделителем '-----'.\n"
+        << "  q                      Выйти и восстановить терминал.\n";
+    return out.str();
+}
+
+CliParseResult parseCliArgs(int argc, char **argv)
+{
+    CliParseResult result;
+    bool hasPositional = false;
+    for (int i = 1; i < argc; ++i)
+    {
+        const std::string arg = argv[i] ? argv[i] : "";
+        if (arg == "--help" || arg == "-h")
+        {
+            result.status = CliParseResult::Status::Help;
+            result.options.help = true;
+            return result;
+        }
+        if (arg == "--config")
+        {
+            if (result.options.hasConfig)
+            {
+                result.status = CliParseResult::Status::Error;
+                result.error = "опция '--config' указана более одного раза";
+                return result;
+            }
+            if (i + 1 >= argc)
+            {
+                result.status = CliParseResult::Status::Error;
+                result.error = "опция '--config' требует значения";
+                return result;
+            }
+            const std::string value = argv[i + 1] ? argv[i + 1] : "";
+            if (value.empty())
+            {
+                result.status = CliParseResult::Status::Error;
+                result.error = "опция '--config' требует непустого значения";
+                return result;
+            }
+            result.options.hasConfig = true;
+            result.options.configPath = value;
+            ++i;
+            continue;
+        }
+        if (arg.size() > 1 && arg[0] == '-')
+        {
+            result.status = CliParseResult::Status::Error;
+            result.error = "неизвестная опция '" + arg + "'";
+            return result;
+        }
+        if (hasPositional)
+        {
+            result.status = CliParseResult::Status::Error;
+            result.error = "лишний аргумент '" + arg + "'";
+            return result;
+        }
+        if (arg.empty())
+        {
+            result.status = CliParseResult::Status::Error;
+            result.error = "путь к файлу лога не должен быть пустым";
+            return result;
+        }
+        hasPositional = true;
+        result.options.logPath = arg;
+    }
+    if (!hasPositional)
+    {
+        result.status = CliParseResult::Status::Error;
+        result.error = "не указан путь к файлу лога";
+        return result;
+    }
+    result.status = CliParseResult::Status::Ok;
+    return result;
+}
+
+} // namespace cli
+} // namespace native
+} // namespace parserlog
