@@ -2,17 +2,17 @@
 
 == Сборка и запуск ==
 
-Проект собирается через CMake (минимальная версия 3.21). Все зависимости закреплены в репозитории (`third_party/googletest`), поэтому конфигурация и сборка не требуют доступа к интернету. Пример для Windows с генератором Visual Studio 2022 (из любой пустой папки сборки, например `.build`):
+Проект собирается через CMake (минимальная версия 3.21). Все зависимости закреплены в репозитории (`third_party/googletest`), поэтому конфигурация и сборка не требуют доступа к интернету. Пример для Windows с генератором Visual Studio 2026 (из любой пустой папки сборки, например `.build`):
 
 ```
 md .build
 cd .build
-cmake .. -G "Visual Studio 17 2022" -A x64
+cmake .. -G "Visual Studio 18 2026" -A x64
 cmake --build . --config Release
 ctest --test-dir . -C Release --output-on-failure
 ```
 
-После конфигурации можно открыть `.build/parserlog.native.sln` в Visual Studio 2022 и собирать/запускать цели оттуда. Для других генераторов достаточно выполнить `cmake ..` и `cmake --build .` в каталоге `.build`.
+После конфигурации можно открыть `.build/parserlog.native.sln` в Visual Studio 2026 и собирать/запускать цели оттуда. Для других генераторов достаточно выполнить `cmake ..` и `cmake --build .` в каталоге `.build`.
 Исполняемый файл компонента `cli` — `parserlog.native_cli` (`parserlog.native_cli.exe` на Windows), он создаётся в каталоге `.build/bin/<Конфигурация>/`; статические библиотеки — в `.build/lib/<Конфигурация>/`. Цели `parserlog.native_model`, `parserlog.native_core`, `parserlog.native_cli`, `parserlog.native_cli_lib` и тесты `parserlog.native_model_test`, `parserlog.native_core_test`, `parserlog.native_cli_test` сохраняют прежние имена; имена тестов для `ctest` — `parserlog.native_model`, `parserlog.native_core`, `parserlog.native_cli`.
 
 Запуск интерактивного поиска по файлу лога:
@@ -30,7 +30,7 @@ parserlog.native_cli --version
 Версия задаётся при конфигурации CMake параметром `PARSERLOG_VERSION`:
 
 ```
-cmake .. -G "Visual Studio 17 2022" -A x64 -DPARSERLOG_VERSION=1.2.3
+cmake .. -G "Visual Studio 18 2026" -A x64 -DPARSERLOG_VERSION=1.2.3
 ```
 
 Без этого параметра сборка сообщает версию `0.0.0-dev`. При сборке MSVC используется статический CRT, поэтому `parserlog.native_cli.exe` не требует установленного Visual C++ Redistributable.
