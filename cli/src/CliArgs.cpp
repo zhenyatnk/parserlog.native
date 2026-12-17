@@ -2,9 +2,18 @@
 
 #include <sstream>
 
+#ifndef PARSERLOG_VERSION
+#define PARSERLOG_VERSION "0.0.0-dev"
+#endif
+
 namespace parserlog {
 namespace native {
 namespace cli {
+
+std::string versionText()
+{
+    return PARSERLOG_VERSION;
+}
 
 std::string usageText()
 {
@@ -23,6 +32,7 @@ std::string helpText()
         << "\n"
         << "Опции:\n"
         << "  -h, --help             Показать эту справку и выйти.\n"
+        << "  --version              Показать версию сборки и выйти.\n"
         << "  --config <путь>        JSON-файл со схемой формата лога. Указывается\n"
         << "                         не более одного раза; файл должен существовать\n"
         << "                         и проходить проверку схемы.\n"
@@ -76,6 +86,11 @@ CliParseResult parseCliArgs(int argc, char **argv)
         {
             result.status = CliParseResult::Status::Help;
             result.options.help = true;
+            return result;
+        }
+        if (!endOfOptions && arg == "--version")
+        {
+            result.status = CliParseResult::Status::Version;
             return result;
         }
         if (!endOfOptions && arg == "--config")

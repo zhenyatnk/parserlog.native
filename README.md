@@ -2,17 +2,17 @@
 
 == Сборка и запуск ==
 
-Проект собирается через CMake (минимальная версия 3.21). Все зависимости закреплены в репозитории (`third_party/googletest`), поэтому конфигурация и сборка не требуют доступа к интернету. Пример для Windows с генератором Visual Studio 2022 (из любой пустой папки сборки, например `.build`):
+Проект собирается через CMake (минимальная версия 3.21). Все зависимости закреплены в репозитории (`third_party/googletest`), поэтому конфигурация и сборка не требуют доступа к интернету. Пример для Windows с генератором Visual Studio 2026 (из любой пустой папки сборки, например `.build`):
 
 ```
 md .build
 cd .build
-cmake .. -G "Visual Studio 17 2022" -A x64
+cmake .. -G "Visual Studio 18 2026" -A x64
 cmake --build . --config Release
 ctest --test-dir . -C Release --output-on-failure
 ```
 
-После конфигурации можно открыть `.build/parserlog.native.sln` в Visual Studio 2022 и собирать/запускать цели оттуда. Для других генераторов достаточно выполнить `cmake ..` и `cmake --build .` в каталоге `.build`.
+После конфигурации можно открыть `.build/parserlog.native.sln` в Visual Studio 2026 и собирать/запускать цели оттуда. Для других генераторов достаточно выполнить `cmake ..` и `cmake --build .` в каталоге `.build`.
 Исполняемый файл компонента `cli` — `parserlog.native_cli` (`parserlog.native_cli.exe` на Windows), он создаётся в каталоге `.build/bin/<Конфигурация>/`; статические библиотеки — в `.build/lib/<Конфигурация>/`. Цели `parserlog.native_model`, `parserlog.native_core`, `parserlog.native_cli`, `parserlog.native_cli_lib` и тесты `parserlog.native_model_test`, `parserlog.native_core_test`, `parserlog.native_cli_test` сохраняют прежние имена; имена тестов для `ctest` — `parserlog.native_model`, `parserlog.native_core`, `parserlog.native_cli`.
 
 Запуск интерактивного поиска по файлу лога:
@@ -20,9 +20,54 @@ ctest --test-dir . -C Release --output-on-failure
 ```
 parserlog.native_cli [--config <файл>] <файл лога>
 parserlog.native_cli --help
+parserlog.native_cli --version
 ```
 
-`--help` и `-h` печатают справку и завершаются с кодом 0. `--config` можно указать не более одного раза, ему требуется непустое значение. Ровно один позиционный аргумент задаёт путь к файлу лога. Опция `--` завершает список опций и позволяет передать путь, начинающийся с `-`. Ошибки аргументов печатаются в stderr вместе с краткой подсказкой об использовании и возвращают код 2; ошибки конфигурации и открытия файла лога печатаются в stderr и возвращают код 1 до входа в интерактивный режим. Интерактивный режим требует стандартный терминал/консоль.
+`--help` и `-h` печатают справку и завершаются с кодом 0. `--version` печатает версию сборки в stdout и завершается с кодом 0, не открывая файл лога и не читая конфигурацию. `--config` можно указать не более одного раза, ему требуется непустое значение. Ровно один позиционный аргумент задаёт путь к файлу лога. Опция `--` завершает список опций и позволяет передать путь, начинающийся с `-`. Ошибки аргументов печатаются в stderr вместе с краткой подсказкой об использовании и возвращают код 2; ошибки конфигурации и открытия файла лога печатаются в stderr и возвращают код 1 до входа в интерактивный режим. Интерактивный режим требует стандартный терминал/консоль.
+
+== Версия сборки ==
+
+Версия задаётся при конфигурации CMake параметром `PARSERLOG_VERSION`:
+
+```
+cmake .. -G "Visual Studio 18 2026" -A x64 -DPARSERLOG_VERSION=1.2.3
+```
+
+Без этого параметра сборка сообщает версию `0.0.0-dev`. При сборке MSVC используется статический CRT, поэтому `parserlog.native_cli.exe` не требует установленного Visual C++ Redistributable.
+
+== Тестирование ==
+
+Тесты GTest запускаются через CTest:
+
+```
+ctest --test-dir .build -C Release --output-on-failure
+```
+
+или для отладочной сборки — `-C Debug`. Наборы: `parserlog.native_model`, `parserlog.native_core`, `parserlog.native_cli`.
+
+Workflow `.github/workflows/run-tests.yml` запускается на push и pull request в `master`: собирает проект под Windows x64 в Debug и Release, запускает CTest, публикует XML-отчёты GTest артефактами `test-results-Debug` / `test-results-Release` и отдельным job проверяет компиляцию скрипта установщика.
+
+== Установка ==
+
+В GitHub Releases публикуются:
+
+- `parserlog.native-<версия>-x64-setup.exe` и `parserlog.native-<версия>-x86-setup.exe` — установщики Inno Setup;
+- `parserlog.native-<версия>-win-x64.zip` и `parserlog.native-<версия>-win-x86.zip` — переносимые архивы;
+- `SHA256SUMS.txt` — контрольные суммы SHA-256 всех файлов релиза.
+
+Установщик ставит `parserlog.native_cli.exe`, по умолчанию для текущего пользователя (в `%LOCALAPPDATA%\Programs\parserlog.native`), с возможностью выбрать установку для всех пользователей (в Program Files). Каталог установки добавляется в `PATH`; при удалении запись каталога убирается из `PATH`, остальные элементы сохраняются. Ярлыки и файловые ассоциации не создаются, деинсталлятор доступен в списке установленных программ. Для переносимого варианта достаточно распаковать архив и запустить `parserlog.native_cli.exe`.
+
+Проверить скачанный файл:
+
+```
+Get-FileHash .\parserlog.native-<версия>-x64-setup.exe -Algorithm SHA256
+```
+
+== Выпуск релиза ==
+
+Workflow `.github/workflows/release.yml` запускается при push тега вида `v*` (например, `v1.2.3`) или вручную через `workflow_dispatch` с обязательным параметром `version`. Workflow проверяет соответствие версии SemVer, запускает тесты и сборку x64/Win32 с этой версией, сверяет вывод `--version`, собирает архивы и установщики, генерирует `SHA256SUMS.txt` и публикует GitHub Release; версия с суффиксом вроде `-beta.1` помечается как prerelease. Подпись установщиков выполняется, только если заданы секреты `CODESIGN_CERTIFICATE` и `CODESIGN_CERTIFICATE_PASSWORD`.
+
+Workflow `.github/workflows/build_upload.yml` запускается вручную (`workflow_dispatch`), выполняет Release-сборку x64 с тестами и загружает артефакт `parserlog.native-build-<номер запуска>`.
 
 == Выбор конфигурации формата ==
 

@@ -20,6 +20,7 @@ struct CliParseResult
     {
         Ok,
         Help,
+        Version,
         Error
     };
 
@@ -31,6 +32,7 @@ struct CliParseResult
 CliParseResult parseCliArgs(int argc, char **argv);
 std::string usageText();
 std::string helpText();
+std::string versionText();
 
 } // namespace cli
 } // namespace native

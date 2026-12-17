@@ -1,1 +1,7 @@
 .build/
+build-x64/
+build-x86/
+artifacts/
+publish/
+installer/publish-x64/
+installer/publish-x86/

@@ -49,6 +49,11 @@ int main(int argc, char **argv)
         std::cout << helpText();
         return 0;
     }
+    if (parsed.status == CliParseResult::Status::Version)
+    {
+        std::cout << versionText() << "\n";
+        return 0;
+    }
     if (parsed.status == CliParseResult::Status::Error)
     {
         std::cerr << "Ошибка: " << parsed.error << "\n" << usageText();

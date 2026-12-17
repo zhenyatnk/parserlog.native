@@ -2,9 +2,15 @@ cmake_minimum_required(VERSION 3.21 FATAL_ERROR)
 
 project(parserlog.native C CXX)
 
+set(PARSERLOG_VERSION "0.0.0-dev" CACHE STRING "Project version")
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 
 set(CMAKE_DISABLE_SOURCE_CHANGES ON)
 set(CMAKE_DISABLE_IN_SOURCE_BUILD ON)
