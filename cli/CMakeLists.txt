@@ -18,6 +18,7 @@ add_library(parserlog.native_cli_lib STATIC
 )
 
 target_include_directories(parserlog.native_cli_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_definitions(parserlog.native_cli_lib PRIVATE PARSERLOG_VERSION="${PARSERLOG_VERSION}")
 target_link_libraries(parserlog.native_cli_lib PUBLIC Threads::Threads)
 if(WIN32)
     target_link_libraries(parserlog.native_cli_lib PUBLIC kernel32)
