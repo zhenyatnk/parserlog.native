@@ -1,4 +1,6 @@
 = PARSERLOG =
+[![Latest release](https://img.shields.io/github/v/release/zhenyatnk/parselog.native)](https://github.com/zhenyatnk/parselog.native/releases/latest)
+[![Run Unit tests](https://github.com/zhenyatnk/parselog.native/actions/workflows/run-tests.yml/badge.svg)](https://github.com/zhenyatnk/parselog.native/actions/workflows/run-tests.yml)
 
 == Сборка и запуск ==
 
