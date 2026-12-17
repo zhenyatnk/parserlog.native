@@ -39,6 +39,7 @@ jobs:
       with:
         name: test-results-${{ matrix.configuration }}
         path: .build/**/*_test.xml
+        include-hidden-files: true
         if-no-files-found: warn
 
   installer_compile:
