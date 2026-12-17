@@ -124,11 +124,82 @@ int estimateTimeWidth(const std::string &format)
     return std::max(8, width);
 }
 
-std::vector<MatchSpan> spanListFor(const std::string &text, const SearchMatcher *matcher)
+StyledLine highlightedText(const std::string &text, const std::vector<MatchSpan> &spans, TextStyle baseStyle,
+                           TextStyle highlightStyle)
+{
+    StyledLine result;
+    std::size_t position = 0;
+    for (const MatchSpan &span : spans)
+    {
+        if (span.offset > text.size())
+            break;
+        const std::size_t start = span.offset;
+        const std::size_t end = std::min(text.size(), span.offset + span.length);
+        if (end <= start)
+            continue;
+        if (start > position)
+            appendSegment(result, text.substr(position, start - position), baseStyle);
+        const std::size_t from = std::max(start, position);
+        if (end > from)
+            appendSegment(result, text.substr(from, end - from), highlightStyle);
+        position = std::max(position, end);
+    }
+    if (position < text.size())
+        appendSegment(result, text.substr(position), baseStyle);
+    return result;
+}
+
+std::vector<MatchSpan> localSpansFor(const std::vector<MatchSpan> &rawSpans, std::size_t rawStart,
+                                     std::size_t rawLength, std::size_t displayedLength)
+{
+    std::vector<MatchSpan> result;
+    if (rawLength == 0 || displayedLength == 0)
+        return result;
+    const std::size_t rawEnd = rawStart + rawLength;
+    for (const MatchSpan &span : rawSpans)
+    {
+        const std::size_t spanStart = span.offset;
+        const std::size_t spanEnd = span.offset + span.length;
+        const std::size_t from = std::max(spanStart, rawStart);
+        const std::size_t to = std::min(spanEnd, rawEnd);
+        if (to <= from)
+            continue;
+        const std::size_t localStart = from - rawStart;
+        std::size_t localEnd = to - rawStart;
+        if (localStart >= displayedLength)
+            continue;
+        if (localEnd > displayedLength)
+            localEnd = displayedLength;
+        if (localEnd <= localStart)
+            continue;
+        MatchSpan local;
+        local.offset = localStart;
+        local.length = localEnd - localStart;
+        result.push_back(local);
+    }
+    return result;
+}
+
+std::vector<MatchSpan> rawSpansFor(const SearchMatcher *matcher, const std::string &rawLine)
 {
     if (!matcher || matcher->isEmpty())
         return std::vector<MatchSpan>();
-    return matcher->findMatchSpans(text.data(), text.size());
+    return matcher->findMatchSpans(rawLine.data(), rawLine.size());
+}
+
+void appendStyledCell(StyledLine &line, const StyledLine &cell, int width, bool alignRight, TextStyle padStyle)
+{
+    if (width <= 0)
+        return;
+    const StyledLine visible = TableView::truncateLine(cell, width);
+    const int visibleWidth = textWidth(TableView::plainText(visible));
+    const int padding = std::max(0, width - visibleWidth);
+    if (alignRight)
+        appendSegment(line, std::string(static_cast<std::size_t>(padding), ' '), padStyle);
+    for (const auto &segment : visible)
+        appendSegment(line, segment.text, segment.style);
+    if (!alignRight)
+        appendSegment(line, std::string(static_cast<std::size_t>(padding), ' '), padStyle);
 }
 
 } // namespace
@@ -161,7 +232,7 @@ TableLayout TableView::layoutFor(int terminalWidth, bool showMarkColumn) const
 
     const std::uint64_t totalLines = std::max<std::uint64_t>(1, m_Document.physicalLineCount());
     int numberWidth = static_cast<int>(std::to_string(totalLines).size());
-    numberWidth = std::max(2, std::min(9, numberWidth));
+    numberWidth = std::max(2, std::min(20, numberWidth));
     layout.numberWidth = numberWidth;
     layout.timeWidth = estimateTimeWidth(m_Document.config().timeFormat);
     layout.threadWidth = std::max(6, std::min(16, static_cast<int>(m_Document.config().threadPrefix.size()) + 8));
@@ -194,6 +265,35 @@ StyledLine TableView::formatRow(const LineView &line, const TableLayout &layout,
                                 const SearchMatcher *matcher, int textScrollOffset) const
 {
     LineCells cells = m_Formatter.cellsFor(line);
+
+    // Match spans are computed against the raw line and intersected with each
+    // cell's raw range, so matches in parsed columns and across raw control
+    // characters (replaced by spaces only for display) stay highlighted.
+    std::vector<MatchSpan> rawSpans;
+    if (matcher && !matcher->isEmpty())
+    {
+        if (cells.formatted)
+        {
+            const std::string rawLine = m_Document.rawText(line);
+            rawSpans = rawSpansFor(matcher, rawLine);
+        }
+        else
+        {
+            rawSpans = rawSpansFor(matcher, cells.text);
+        }
+    }
+
+    const std::vector<MatchSpan> timeSpans =
+        localSpansFor(rawSpans, cells.timeRawOffset, cells.timeRawLength, cells.time.size());
+    const std::vector<MatchSpan> threadSpans =
+        localSpansFor(rawSpans, cells.threadRawOffset, cells.threadRawLength, cells.thread.size());
+    const std::vector<MatchSpan> typeSpans =
+        localSpansFor(rawSpans, cells.typeRawOffset, cells.typeRawLength, cells.type.size());
+    const std::vector<MatchSpan> componentSpans =
+        localSpansFor(rawSpans, cells.componentRawOffset, cells.componentRawLength, cells.component.size());
+    const std::vector<MatchSpan> textSpans =
+        cells.formatted ? localSpansFor(rawSpans, cells.textRawOffset, cells.textRawLength, cells.text.size()) : rawSpans;
+
     sanitizeInPlace(cells.time);
     sanitizeInPlace(cells.thread);
     sanitizeInPlace(cells.type);
@@ -220,40 +320,21 @@ StyledLine TableView::formatRow(const LineView &line, const TableLayout &layout,
     }
     appendPaddedCell(row, std::to_string(line.lineNumber), layout.numberWidth, true, baseStyle);
     addSeparator();
-    appendPaddedCell(row, cells.time, layout.timeWidth, false, baseStyle);
+    appendStyledCell(row, highlightedText(cells.time, timeSpans, baseStyle, highlightStyle), layout.timeWidth, false,
+                     baseStyle);
     addSeparator();
-    appendPaddedCell(row, cells.thread, layout.threadWidth, false, baseStyle);
+    appendStyledCell(row, highlightedText(cells.thread, threadSpans, baseStyle, highlightStyle), layout.threadWidth,
+                     false, baseStyle);
     addSeparator();
-    appendPaddedCell(row, cells.type, layout.typeWidth, false, baseStyle);
+    appendStyledCell(row, highlightedText(cells.type, typeSpans, baseStyle, highlightStyle), layout.typeWidth, false,
+                     baseStyle);
     addSeparator();
-    appendPaddedCell(row, cells.component, layout.componentWidth, false, baseStyle);
+    appendStyledCell(row, highlightedText(cells.component, componentSpans, baseStyle, highlightStyle),
+                     layout.componentWidth, false, baseStyle);
     addSeparator();
 
     // Text column with lazy match spans and truncation that keeps styles.
-    StyledLine textSegments;
-    const std::vector<MatchSpan> spans = spanListFor(cells.text, matcher);
-    std::size_t position = 0;
-    auto emitNormal = [&](std::size_t begin, std::size_t end) {
-        if (end > begin)
-            appendSegment(textSegments, cells.text.substr(begin, end - begin), baseStyle);
-    };
-    for (const MatchSpan &span : spans)
-    {
-        if (span.offset > cells.text.size())
-            break;
-        const std::size_t start = span.offset;
-        std::size_t end = std::min(cells.text.size(), span.offset + span.length);
-        if (end <= start)
-            continue;
-        if (start > position)
-            emitNormal(position, start);
-        const std::size_t from = std::max(start, position);
-        if (end > from)
-            appendSegment(textSegments, cells.text.substr(from, end - from), highlightStyle);
-        position = std::max(position, end);
-    }
-    emitNormal(position, cells.text.size());
-
+    const StyledLine textSegments = highlightedText(cells.text, textSpans, baseStyle, highlightStyle);
     StyledLine visibleText = textScrollOffset > 0
                                  ? sliceLine(textSegments, textScrollOffset, layout.textWidth)
                                  : truncateLine(textSegments, layout.textWidth);

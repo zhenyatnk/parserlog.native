@@ -168,22 +168,25 @@ void processByteBlock(const LogDocument &document, const SearchMatcher &matcher,
 }
 
 void processIncludedBlock(const LogDocument &document, const SearchMatcher &matcher, const Block &block,
-                          SearchResultStore &output)
+                          SearchResultStore &output, std::string &fallbackBuffer)
 {
     const FileView &view = document.fileView();
     const char *mapped = view.isMapped() ? view.mappedData() : nullptr;
     for (std::uint64_t index = block.firstIncludedIndex; index < block.end; ++index)
     {
         const LineView line = document.includedLineAt(index);
+        const std::size_t length = static_cast<std::size_t>(line.length);
         if (mapped)
         {
-            if (matcher.matches(mapped + line.offset, static_cast<std::size_t>(line.length)))
+            if (matcher.matches(mapped + line.offset, length))
                 output.append(line.offset, line.lineNumber);
         }
         else
         {
-            const std::string text = view.readString(line.offset, static_cast<std::size_t>(line.length));
-            if (matcher.matches(text.data(), text.size()))
+            fallbackBuffer.resize(length);
+            if (length > 0 && !view.readAt(line.offset, &fallbackBuffer[0], length))
+                fallbackBuffer.clear();
+            if (matcher.matches(fallbackBuffer.data(), fallbackBuffer.size()))
                 output.append(line.offset, line.lineNumber);
         }
     }
@@ -231,10 +234,11 @@ SearchResultStore SearchEngine::search(const LogDocument &document, const Search
     std::vector<SearchResultStore> partial(blocks.size());
 
     auto processRange = [&](std::size_t workerIndex, const SearchMatcher &workerMatcher) {
+        std::string fallbackBuffer;
         for (std::size_t blockIndex = workerIndex; blockIndex < blocks.size(); blockIndex += workerCount)
         {
             if (filtered)
-                processIncludedBlock(document, workerMatcher, blocks[blockIndex], partial[blockIndex]);
+                processIncludedBlock(document, workerMatcher, blocks[blockIndex], partial[blockIndex], fallbackBuffer);
             else
                 processByteBlock(document, workerMatcher, blocks[blockIndex], partial[blockIndex]);
         }
