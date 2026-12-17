@@ -19,9 +19,15 @@ struct ParsedLine
     tm time = {};
     uint64_t threadId = 0;
     std::string_view timeText;
+    std::string_view threadText;
     std::string_view type;
     std::string_view component;
     std::string_view message;
+    std::size_t timeOffset = 0;
+    std::size_t threadOffset = 0;
+    std::size_t typeOffset = 0;
+    std::size_t componentOffset = 0;
+    std::size_t messageOffset = 0;
 };
 
 class LogFormatParser

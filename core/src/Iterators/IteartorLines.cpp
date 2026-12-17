@@ -1,38 +1,41 @@
 #include <parserlog.native/core/IteratorImpls.hpp>
-#include <baseex/core/IIteratorException.hpp>
+
+#include <stdexcept>
 
 namespace parserlog {
 namespace native {
 namespace core {
 
 class CIteratorLines
-    :public baseex::core::TIterator<std::string>
+    :public LinesIterator
 {
 public:
     explicit CIteratorLines(std::shared_ptr<std::fstream> aFile)
         :m_File(aFile), m_IsValid(false), m_Current("")
     {}
 
-    virtual void rewind() override
+    void rewind() override
     {
         m_Current = "";
         m_IsValid = false;
         m_File->seekg(0, m_File->beg);
     }
 
-    virtual bool is_valid() const override
+    bool is_valid() const override
     {
         return m_IsValid;
     }
 
-    virtual bool next() override
+    bool next() override
     {
         return m_IsValid = !!(std::getline(*m_File, m_Current));
     }
 
-    virtual std::string current() override
+    std::string current() override
     {
-        CHECK_THROW_BOOL(is_valid(), baseex::core::exceptions::iterator_out_of_range_error, "");
+        if (!is_valid()) {
+            throw std::out_of_range("iterator out of range");
+        }
         return m_Current;
     }
 
@@ -42,9 +45,9 @@ private:
     std::string m_Current;
 };
 
-baseex::core::TIterator<std::string>::Ptr CreateIteratorLines(std::shared_ptr<std::fstream> aFile)
+LinesIterator::Ptr CreateIteratorLines(std::shared_ptr<std::fstream> aFile)
 {
-    return baseex::core::TIterator<std::string>::Ptr(new CIteratorLines(aFile));
+    return LinesIterator::Ptr(new CIteratorLines(aFile));
 }
 
 }

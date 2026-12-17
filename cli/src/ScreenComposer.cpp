@@ -75,6 +75,8 @@ ScreenFrame ScreenComposer::compose(const ScreenOptions &options)
     StyledLine footer = buildFooter(options, width);
     if (height == 1)
     {
+        frame.textScrollOffset = std::max(0, options.textScrollOffset);
+        frame.maxTextScrollOffset = frame.textScrollOffset;
         frame.lines.push_back(footer);
         return frame;
     }
@@ -88,6 +90,8 @@ ScreenFrame ScreenComposer::compose(const ScreenOptions &options)
     // no headers and no messages: only blank areas and the search/hint line.
     if (state == SearchState::None)
     {
+        frame.textScrollOffset = std::max(0, options.textScrollOffset);
+        frame.maxTextScrollOffset = frame.textScrollOffset;
         for (int row = 0; row < bodyRows; ++row)
             frame.lines.push_back(StyledLine());
         frame.lines.push_back(footer);
@@ -98,8 +102,9 @@ ScreenFrame ScreenComposer::compose(const ScreenOptions &options)
     if (hasSelection)
         selectedLine = m_Search.lineAt(m_Navigator.selection());
     const bool contextActive = hasSelection && m_Document.isOpen();
-    const bool emptyFile = state == SearchState::AllLines && m_Search.count() == 0;
-    const bool emptyMessage = state == SearchState::Empty || emptyFile;
+    const bool emptyResults = state == SearchState::AllLines && m_Search.count() == 0;
+    const bool emptyFile = emptyResults && m_Document.physicalLineCount() == 0;
+    const bool emptyMessage = state == SearchState::Empty || emptyResults;
     const bool bottomList = hasSelection;
 
     int topAlloc = 0;
@@ -112,8 +117,9 @@ ScreenFrame ScreenComposer::compose(const ScreenOptions &options)
     {
         // The lower area reserves its header and 11 result rows. When the
         // terminal is too short, shrink it only enough to keep the search
-        // line and the selected context row visible.
-        const int minimumTop = bodyRows >= 2 ? 2 : bodyRows;
+        // line and the selected context row visible; headers are dropped
+        // before content rows so both selected rows stay visible.
+        const int minimumTop = 1;
         const int desiredBottom = 12;
         if (bodyRows >= desiredBottom + minimumTop)
             bottomAlloc = desiredBottom;

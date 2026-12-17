@@ -29,8 +29,8 @@ public:
     struct IncludedLine
     {
         std::uint64_t offset = 0;
-        std::uint32_t length = 0;
-        std::uint32_t lineNumber = 0;
+        std::uint64_t length = 0;
+        std::uint64_t lineNumber = 0;
     };
 
     static constexpr std::uint64_t DefaultCheckpointInterval = 1024;

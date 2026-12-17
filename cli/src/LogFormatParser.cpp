@@ -246,9 +246,10 @@ bool LogFormatParser::parseTimeField(std::string_view token, tm &out, std::strin
         if (token[tpos] != '.' && token[tpos] != ',')
             return false;
         ++tpos;
+        const std::size_t fractionStart = tpos;
         while (tpos < token.size() && isDigit(token[tpos]))
             ++tpos;
-        if (tpos != token.size())
+        if (tpos == fractionStart || tpos != token.size())
             return false;
     }
     out = parsed;
@@ -287,84 +288,92 @@ ParsedLine LogFormatParser::parse(const char *data, std::size_t length) const
     if (!data || length == 0)
         return result;
 
-    Cursor cursor{data, length, m_Config.separator};
-
     const std::size_t totalFields = m_Config.fields.size();
     const bool hasMessage = !m_Config.fields.empty() && m_Config.fields.back().role == FieldRole::Message;
     const std::size_t nonMessageFields = hasMessage ? totalFields - 1 : totalFields;
 
-    for (std::size_t i = 0; i < nonMessageFields; ++i)
-    {
-        const FieldSpec &spec = m_Config.fields[i];
-        std::size_t requiredAfter = hasMessage ? 1 : 0;
-        for (std::size_t j = i + 1; j < nonMessageFields; ++j)
+    auto offsetOf = [data](std::string_view view) -> std::size_t {
+        return view.data() ? static_cast<std::size_t>(view.data() - data) : 0;
+    };
+
+    ParsedLine outcome;
+    auto parseFields = [&](auto &&self, std::size_t index, Cursor cursor, ParsedLine result) -> bool {
+        if (index == nonMessageFields)
         {
-            if (!m_Config.fields[j].optional)
-                ++requiredAfter;
+            if (hasMessage)
+            {
+                if (cursor.valid)
+                {
+                    result.message = cursor.rest();
+                    result.messageOffset = offsetOf(result.message);
+                }
+                else
+                {
+                    result.messageOffset = length;
+                }
+            }
+            if (!result.hasTime || !result.hasThread)
+                return false;
+            result.formatted = true;
+            outcome = result;
+            return true;
         }
 
-        bool consume = true;
+        const FieldSpec &spec = m_Config.fields[index];
+        auto consume = [&](Cursor &activeCursor, ParsedLine &activeResult) -> bool {
+            std::string_view token;
+            if (!activeCursor.next(token))
+                return false;
+            switch (spec.role)
+            {
+            case FieldRole::Time:
+                if (!parseTimeField(token, activeResult.time, activeResult.timeText))
+                    return false;
+                activeResult.hasTime = true;
+                activeResult.timeOffset = static_cast<std::size_t>(token.data() - data);
+                break;
+            case FieldRole::Thread:
+                if (!parseThreadField(token, activeResult.threadId))
+                    return false;
+                activeResult.hasThread = true;
+                activeResult.threadText = token;
+                activeResult.threadOffset = static_cast<std::size_t>(token.data() - data);
+                break;
+            case FieldRole::Type:
+                activeResult.type = token;
+                activeResult.typeOffset = static_cast<std::size_t>(token.data() - data);
+                break;
+            case FieldRole::Component:
+                activeResult.component = token;
+                activeResult.componentOffset = static_cast<std::size_t>(token.data() - data);
+                break;
+            case FieldRole::Message:
+                break;
+            }
+            return true;
+        };
+
         if (spec.optional)
         {
-            const std::size_t available = cursor.remainingTokens();
-            const bool componentBeforeMessage =
-                hasMessage && spec.role == FieldRole::Component && i + 1 == nonMessageFields;
-            if (componentBeforeMessage)
-            {
-                // With time, thread, type, optional component, message the fourth
-                // token is treated as the component; the message may be empty.
-                consume = available >= 1;
-            }
-            else if (available <= requiredAfter)
-            {
-                consume = false;
-            }
-        }
-
-        std::string_view token;
-        if (!consume)
-        {
-            // Optional field is omitted.
+            // Prefer consuming the optional field, and fall back to omitting it
+            // when the remaining mandatory fields cannot be parsed that way.
+            Cursor consumedCursor = cursor;
+            ParsedLine consumed = result;
+            if (consume(consumedCursor, consumed) && self(self, index + 1, consumedCursor, consumed))
+                return true;
+            ParsedLine skipped = result;
             if (spec.role == FieldRole::Component)
-                result.component = std::string_view();
-            continue;
+                skipped.component = std::string_view();
+            return self(self, index + 1, cursor, skipped);
         }
 
-        if (!cursor.next(token))
-            return result;
+        if (!consume(cursor, result))
+            return false;
+        return self(self, index + 1, cursor, result);
+    };
 
-        switch (spec.role)
-        {
-        case FieldRole::Time:
-            if (!parseTimeField(token, result.time, result.timeText))
-                return result;
-            result.hasTime = true;
-            break;
-        case FieldRole::Thread:
-            if (!parseThreadField(token, result.threadId))
-                return result;
-            result.hasThread = true;
-            break;
-        case FieldRole::Type:
-            result.type = token;
-            break;
-        case FieldRole::Component:
-            result.component = token;
-            break;
-        case FieldRole::Message:
-            break;
-        }
-    }
-
-    if (hasMessage)
-    {
-        if (cursor.valid)
-            result.message = cursor.rest();
-    }
-
-    if (!result.hasTime || !result.hasThread)
-        return result;
-    result.formatted = true;
+    if (parseFields(parseFields, 0, Cursor{data, length, m_Config.separator}, ParsedLine()))
+        return outcome;
     return result;
 }
 
