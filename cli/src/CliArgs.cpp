@@ -26,6 +26,7 @@ std::string helpText()
         << "  --config <путь>        JSON-файл со схемой формата лога. Указывается\n"
         << "                         не более одного раза; файл должен существовать\n"
         << "                         и проходить проверку схемы.\n"
+        << "  --                     Завершить список опций (для путей, начинающихся с '-').\n"
         << "\n"
         << "Выбор конфигурации:\n"
         << "  1. Если задан --config, используется только этот файл.\n"
@@ -62,16 +63,22 @@ CliParseResult parseCliArgs(int argc, char **argv)
 {
     CliParseResult result;
     bool hasPositional = false;
+    bool endOfOptions = false;
     for (int i = 1; i < argc; ++i)
     {
         const std::string arg = argv[i] ? argv[i] : "";
-        if (arg == "--help" || arg == "-h")
+        if (!endOfOptions && arg == "--")
+        {
+            endOfOptions = true;
+            continue;
+        }
+        if (!endOfOptions && (arg == "--help" || arg == "-h"))
         {
             result.status = CliParseResult::Status::Help;
             result.options.help = true;
             return result;
         }
-        if (arg == "--config")
+        if (!endOfOptions && arg == "--config")
         {
             if (result.options.hasConfig)
             {
@@ -97,7 +104,7 @@ CliParseResult parseCliArgs(int argc, char **argv)
             ++i;
             continue;
         }
-        if (arg.size() > 1 && arg[0] == '-')
+        if (!endOfOptions && arg.size() > 1 && arg[0] == '-')
         {
             result.status = CliParseResult::Status::Error;
             result.error = "неизвестная опция '" + arg + "'";

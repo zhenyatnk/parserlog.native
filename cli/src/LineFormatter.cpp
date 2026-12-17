@@ -35,6 +35,8 @@ LineCells LineFormatter::cellsFor(const LineView &line) const
     {
         // Non-format rows show their raw line as the only non-empty cell.
         cells.text = m_Document.rawText(line);
+        cells.textRawOffset = 0;
+        cells.textRawLength = cells.text.size();
         return cells;
     }
     cells.formatted = true;
@@ -45,6 +47,16 @@ LineCells LineFormatter::cellsFor(const LineView &line) const
     // Formatted rows show only the message remainder in the text column so
     // the parsed columns are not duplicated there.
     cells.text.assign(parsed.message.data(), parsed.message.size());
+    cells.timeRawOffset = parsed.timeOffset;
+    cells.timeRawLength = parsed.timeText.size();
+    cells.threadRawOffset = parsed.threadOffset;
+    cells.threadRawLength = parsed.threadText.size();
+    cells.typeRawOffset = parsed.typeOffset;
+    cells.typeRawLength = parsed.type.size();
+    cells.componentRawOffset = parsed.componentOffset;
+    cells.componentRawLength = parsed.component.size();
+    cells.textRawOffset = parsed.messageOffset;
+    cells.textRawLength = parsed.message.size();
     return cells;
 }
 

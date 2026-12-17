@@ -166,8 +166,8 @@ void LineMap::build(const FileView &view, const LogFormatParser *filterParser, s
         {
             IncludedLine included;
             included.offset = start;
-            included.length = static_cast<std::uint32_t>(length);
-            included.lineNumber = static_cast<std::uint32_t>(lineNumber);
+            included.length = length;
+            included.lineNumber = lineNumber;
             m_Included.push_back(included);
         }
     };

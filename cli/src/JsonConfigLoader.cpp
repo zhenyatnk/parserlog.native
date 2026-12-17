@@ -80,6 +80,35 @@ long long expectInteger(const json::Value &value, const std::string &name)
     return value.integer;
 }
 
+void validateTimeFormat(const std::string &format)
+{
+    for (std::size_t i = 0; i < format.size(); ++i)
+    {
+        if (format[i] != '%')
+            continue;
+        if (i + 1 >= format.size())
+            throw ConfigError("'time_format' ends with a dangling '%'");
+        const char spec = format[++i];
+        switch (spec)
+        {
+        case '%':
+        case 'H':
+        case 'I':
+        case 'M':
+        case 'S':
+        case 'y':
+        case 'Y':
+        case 'm':
+        case 'd':
+        case 'p':
+        case 'T':
+            break;
+        default:
+            throw ConfigError(std::string("'time_format' contains unsupported specifier '%") + spec + "'");
+        }
+    }
+}
+
 } // namespace
 
 FormatConfig parseConfigJson(const std::string &text)
@@ -106,6 +135,7 @@ FormatConfig parseConfigJson(const std::string &text)
     config.timeFormat = expectString(requireKey(root, "time_format", "configuration"), "time_format");
     if (config.timeFormat.empty())
         throw ConfigError("'time_format' must not be empty");
+    validateTimeFormat(config.timeFormat);
 
     config.threadPrefix = expectString(requireKey(root, "thread_prefix", "configuration"), "thread_prefix");
 

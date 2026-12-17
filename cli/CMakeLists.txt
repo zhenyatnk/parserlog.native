@@ -1,27 +1,53 @@
-# Include variables for buildin cmake base.
-include(CMakeLists.vars)
+file(GLOB PARSERLOG_CLI_HEADERS CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/cli/*.hpp"
+)
+file(GLOB PARSERLOG_CLI_LIB_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
+)
+list(REMOVE_ITEM PARSERLOG_CLI_LIB_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp"
+)
+file(GLOB PARSERLOG_CLI_TEST_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/test/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/test/*.hpp"
+)
 
-find_package(Threads REQUIRED)
+add_library(parserlog.native_cli_lib STATIC
+    ${PARSERLOG_CLI_HEADERS}
+    ${PARSERLOG_CLI_LIB_SOURCES}
+)
 
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-
-add_library(parserlog.native_cli_lib STATIC ${_cli_lib_sources})
 target_include_directories(parserlog.native_cli_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(parserlog.native_cli_lib PUBLIC parserlog.native_core parserlog.native_model Threads::Threads)
+target_link_libraries(parserlog.native_cli_lib PUBLIC Threads::Threads)
 if(WIN32)
     target_link_libraries(parserlog.native_cli_lib PUBLIC kernel32)
 endif()
 
-# Include cmake configuration base code.
-include("${CMAKE_CURRENT_SOURCE_DIR}/../cmakebase/CMakeLists.base")
+add_executable(parserlog.native_cli
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp
+)
 
-target_link_libraries(parserlog.native_cli
+target_link_libraries(parserlog.native_cli PRIVATE
     parserlog.native_cli_lib
-    Threads::Threads)
-if(TARGET parserlog.native_cli_test)
-    target_link_libraries(parserlog.native_cli_test
-        parserlog.native_cli_lib
-        Threads::Threads)
-endif()
+    Threads::Threads
+)
+
+add_executable(parserlog.native_cli_test
+    ${PARSERLOG_CLI_TEST_SOURCES}
+)
+
+target_link_libraries(parserlog.native_cli_test PRIVATE
+    parserlog.native_cli_lib
+    Threads::Threads
+    GTest::gtest
+)
+
+add_test(NAME parserlog.native_cli
+         COMMAND parserlog.native_cli_test --gtest_output=xml:parserlog.native_cli_test.xml)
+
+source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES
+    ${PARSERLOG_CLI_HEADERS}
+    ${PARSERLOG_CLI_LIB_SOURCES}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp
+    ${PARSERLOG_CLI_TEST_SOURCES}
+)

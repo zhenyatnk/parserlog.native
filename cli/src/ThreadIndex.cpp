@@ -96,9 +96,10 @@ void ThreadIndex::ensureBuilt()
     m_TotalOffsets = 0;
 
     const LogFormatParser parser(m_Document.config());
-    // A single sequential pass over the file parses only the thread field and
-    // never allocates a string per line. Non-format lines fail parsing and are
-    // not added to the index (a missing thread is distinct from thread 0x0).
+    // A single sequential pass over the file validates the format and extracts
+    // the thread id without allocating a string per line. Non-format lines fail
+    // parsing and are not added to the index (a missing thread is distinct
+    // from thread 0x0).
     scanLines(m_Document.fileView(), [&](std::uint64_t offset, const char *data, std::size_t length) {
         std::uint64_t threadId = 0;
         if (!parser.tryParseThread(data, length, threadId))

@@ -3,6 +3,7 @@
 #include <cli/LineMap.hpp>
 #include <cli/LogDocument.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -18,6 +19,17 @@ struct LineCells
     std::string type;
     std::string component;
     std::string text;
+    // Raw line ranges used to map match spans from the raw line to cells.
+    std::size_t timeRawOffset = 0;
+    std::size_t timeRawLength = 0;
+    std::size_t threadRawOffset = 0;
+    std::size_t threadRawLength = 0;
+    std::size_t typeRawOffset = 0;
+    std::size_t typeRawLength = 0;
+    std::size_t componentRawOffset = 0;
+    std::size_t componentRawLength = 0;
+    std::size_t textRawOffset = 0;
+    std::size_t textRawLength = 0;
 };
 
 class LineFormatter
