@@ -4,6 +4,19 @@
 [![Latest release](https://img.shields.io/github/v/release/zhenyatnk/parserlog.native)](https://github.com/zhenyatnk/parserlog.native/releases/latest)
 [![Run Unit tests](https://github.com/zhenyatnk/parserlog.native/actions/workflows/run-tests.yml/badge.svg)](https://github.com/zhenyatnk/parserlog.native/actions/workflows/run-tests.yml)
 
+== Возможности ==
+
+`parserlog.native_cli` — интерактивный терминальный просмотрщик trace-логов:
+
+- поиск по регулярному выражению ECMAScript с подсветкой совпадений во всех колонках и в обеих областях экрана;
+- двухпанельный экран: окружение выделенной строки (все потоки или только её поток, `t`) и список найденных строк;
+- перемещение по найденным строкам (`Up`/`Down`, `PgUp`/`PgDn`, `Home`/`End`, `n`/`N`), горизонтальная прокрутка текста (`Left`/`Right`);
+- копирование окружения (`Ctrl+C`), пометки групп (`Ctrl+M`) и экспорт всех помеченных групп (`Ctrl+Shift+C`) в буфер обмена;
+- настройка формата лога через JSON-конфиг (`--config` или `parserlog.config.json` рядом с исполняемым файлом) и встроенный формат;
+- работа с большими файлами: отображение в память, ленивый разбор, параллельный поиск.
+
+Полный перечень — в [FEATURES.md](FEATURES.md); управление — в разделе «Горячие клавиши».
+
 == Сборка и запуск ==
 
 Проект собирается через CMake (минимальная версия 3.21). Все зависимости закреплены в репозитории (`third_party/googletest`), поэтому конфигурация и сборка не требуют доступа к интернету. Пример для Windows с генератором Visual Studio 2026 (из любой пустой папки сборки, например `.build`):
