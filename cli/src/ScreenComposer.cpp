@@ -233,7 +233,7 @@ ScreenFrame ScreenComposer::compose(const ScreenOptions &options)
     if (bottomHeaderRows > 0)
     {
         std::string header = "Найдено: " + std::to_string(m_Search.count());
-        frame.lines.push_back(TableView::truncateLine(TableView::styledText(header, TextStyle::Header, width), width));
+        frame.lines.push_back(TableView::paddedText(header, '-', TextStyle::Header, width));
     }
     int bottomRows = 0;
     if (bottomContentCapacity > 0)

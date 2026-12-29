@@ -373,6 +373,22 @@ StyledLine TableView::styledText(const std::string &text, TextStyle style, int m
     return line;
 }
 
+StyledLine TableView::paddedText(const std::string &text, char fill, TextStyle style, int width)
+{
+    StyledLine line;
+    if (width <= 0)
+        return line;
+    const std::string visible = truncateText(text, width);
+    const int used = textWidth(visible);
+    appendSegment(line, visible, style);
+    if (width - used >= 2)
+    {
+        appendSegment(line, " ", style);
+        appendSegment(line, std::string(static_cast<std::size_t>(width - used - 1), fill), style);
+    }
+    return line;
+}
+
 StyledLine TableView::truncateLine(const StyledLine &line, int maxWidth)
 {
     StyledLine result;
