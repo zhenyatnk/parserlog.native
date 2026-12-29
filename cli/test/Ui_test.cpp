@@ -620,6 +620,50 @@ TEST(TableViewTest, TruncatesStyledLinesAndUtf8Widths)
     EXPECT_EQ(TextStyle::Header, styled[0].style);
 }
 
+TEST(TableViewTest, PaddedTextFillsToFullWidthAndKeepsStyle)
+{
+    const StyledLine full = TableView::paddedText("Найдено: 10", '-', TextStyle::Header, 20);
+    EXPECT_EQ("Найдено: 10 --------", lineText(full));
+    EXPECT_EQ(20, textColumns(lineText(full)));
+    ASSERT_FALSE(full.empty());
+    for (const auto &segment : full)
+        EXPECT_EQ(TextStyle::Header, segment.style);
+
+    const StyledLine narrower = TableView::paddedText("Найдено: 10", '-', TextStyle::Header, 15);
+    EXPECT_EQ("Найдено: 10 ---", lineText(narrower));
+    EXPECT_EQ(15, textColumns(lineText(narrower)));
+    ASSERT_FALSE(narrower.empty());
+    for (const auto &segment : narrower)
+        EXPECT_EQ(TextStyle::Header, segment.style);
+}
+
+TEST(TableViewTest, PaddedTextOmitsFillWithoutRoomForLine)
+{
+    const StyledLine oneColumn = TableView::paddedText("Найдено: 10", '-', TextStyle::Header, 12);
+    EXPECT_EQ("Найдено: 10", lineText(oneColumn));
+    EXPECT_FALSE(oneColumn.empty());
+    for (const auto &segment : oneColumn)
+        EXPECT_EQ(TextStyle::Header, segment.style);
+
+    const StyledLine exact = TableView::paddedText("Найдено: 10", '-', TextStyle::Header, 11);
+    EXPECT_EQ("Найдено: 10", lineText(exact));
+}
+
+TEST(TableViewTest, PaddedTextTruncatesTextLongerThanWidth)
+{
+    const StyledLine cut = TableView::paddedText("hello world", '-', TextStyle::Normal, 5);
+    EXPECT_EQ("hello", lineText(cut));
+    ASSERT_FALSE(cut.empty());
+    for (const auto &segment : cut)
+        EXPECT_EQ(TextStyle::Normal, segment.style);
+}
+
+TEST(TableViewTest, PaddedTextReturnsEmptyForNonPositiveWidth)
+{
+    EXPECT_TRUE(TableView::paddedText("Найдено: 10", '-', TextStyle::Header, 0).empty());
+    EXPECT_TRUE(TableView::paddedText("Найдено: 10", '-', TextStyle::Header, -5).empty());
+}
+
 TEST(TableViewTest, HorizontalSliceShiftsOnlyTextColumnAndKeepsHighlight)
 {
     const std::string message = std::string(40, 'a') + "NEEDLE" + std::string(20, 'b');
@@ -1139,6 +1183,156 @@ TEST(ScreenComposerTest, EmptyResultEmptyFileAndAllLinesNoHighlight)
     EXPECT_NE(std::string::npos, filteredText.find("Нет совпадений"));
     EXPECT_EQ(std::string::npos, filteredText.find("Файл пуст"));
     EXPECT_NE(std::string::npos, filteredText.find("Найдено: 0"));
+}
+
+TEST(ScreenComposerTest, LowerHeaderFillsWidthAndUpperHeaderHasNoLine)
+{
+    ComposerFixture fixture(bigLog(100));
+    ASSERT_TRUE(fixture.open);
+    ASSERT_TRUE(fixture.search.apply("ERROR"));
+    ASSERT_EQ(10u, fixture.search.count());
+    fixture.navigator.setResult(fixture.search.state(), fixture.search.count());
+    ScreenComposer composer(fixture.document, fixture.search, fixture.context, fixture.navigator, fixture.marks);
+    ScreenOptions options;
+    options.width = 80;
+    options.height = 24;
+
+    // Upper header «Контекст (...)» stays plain, without a separator line.
+    ScreenFrame frame = composer.compose(options);
+    ASSERT_EQ(24u, frame.lines.size());
+    EXPECT_EQ("Контекст (все потоки)", lineText(frame.lines[0]));
+    EXPECT_EQ(21, textColumns(lineText(frame.lines[0])));
+    ASSERT_FALSE(frame.lines[0].empty());
+    for (const auto &segment : frame.lines[0])
+    {
+        EXPECT_EQ(TextStyle::Header, segment.style);
+        EXPECT_TRUE(segment.text.find('-') == std::string::npos);
+    }
+
+    // Full-width separator line: «Найдено: 10» (11 columns) + space + 68 dashes.
+    const std::string header = lineText(frame.lines[11]);
+    EXPECT_EQ("Найдено: 10 " + std::string(68, '-'), header);
+    EXPECT_EQ(80, textColumns(header));
+    ASSERT_FALSE(frame.lines[11].empty());
+    for (const auto &segment : frame.lines[11])
+    {
+        EXPECT_EQ(TextStyle::Header, segment.style);
+        EXPECT_FALSE(segment.text.empty());
+    }
+
+    // Narrow terminals keep the full header text and shorten the line.
+    options.width = 20;
+    frame = composer.compose(options);
+    EXPECT_EQ("Найдено: 10 " + std::string(8, '-'), lineText(frame.lines[11]));
+    EXPECT_EQ(20, textColumns(lineText(frame.lines[11])));
+    options.width = 15;
+    frame = composer.compose(options);
+    EXPECT_EQ("Найдено: 10 " + std::string(3, '-'), lineText(frame.lines[11]));
+    EXPECT_EQ(15, textColumns(lineText(frame.lines[11])));
+
+    // One or zero spare columns: header text only, no space and no line.
+    options.width = 12;
+    frame = composer.compose(options);
+    EXPECT_EQ("Найдено: 10", lineText(frame.lines[11]));
+    EXPECT_EQ(11, textColumns(lineText(frame.lines[11])));
+    options.width = 11;
+    frame = composer.compose(options);
+    EXPECT_EQ("Найдено: 10", lineText(frame.lines[11]));
+    options.width = 10;
+    frame = composer.compose(options);
+    EXPECT_EQ("Найдено: 1", lineText(frame.lines[11]));
+}
+
+TEST(ScreenComposerTest, LowerHeaderLineFollowsAreaVisibility)
+{
+    ComposerFixture fixture(bigLog(100));
+    ASSERT_TRUE(fixture.open);
+    ASSERT_TRUE(fixture.search.apply("ERROR"));
+    ASSERT_EQ(10u, fixture.search.count());
+    fixture.navigator.setResult(fixture.search.state(), fixture.search.count());
+    ScreenComposer composer(fixture.document, fixture.search, fixture.context, fixture.navigator, fixture.marks);
+    ScreenOptions options;
+    options.width = 80;
+    options.height = 24;
+
+    // Height 14: lower header keeps its line at row 1, upper area has no header.
+    options.height = 14;
+    ScreenFrame frame = composer.compose(options);
+    ASSERT_EQ(14u, frame.lines.size());
+    EXPECT_EQ("Найдено: 10 " + std::string(68, '-'), lineText(frame.lines[1]));
+    EXPECT_EQ(80, textColumns(lineText(frame.lines[1])));
+    EXPECT_EQ(std::string::npos, lineText(frame.lines[0]).find("Контекст"));
+
+    // Height 3: no headers and no separator line anywhere.
+    options.height = 3;
+    frame = composer.compose(options);
+    ASSERT_EQ(3u, frame.lines.size());
+    const std::string smallText = frameText(frame);
+    EXPECT_EQ(std::string::npos, smallText.find("Найдено:"));
+    EXPECT_EQ(std::string::npos, smallText.find("Контекст"));
+    for (const auto &line : frame.lines)
+        EXPECT_EQ(std::string::npos, lineText(line).find('-')) << lineText(line);
+
+    // Empty results: header «Найдено: 0» with line above the message.
+    options.width = 120;
+    options.height = 20;
+    ASSERT_TRUE(fixture.search.apply("no-such-pattern"));
+    fixture.navigator.setResult(fixture.search.state(), fixture.search.count());
+    frame = composer.compose(options);
+    std::size_t emptyHeaderRow = frame.lines.size();
+    for (std::size_t i = 0; i < frame.lines.size(); ++i)
+    {
+        if (lineText(frame.lines[i]).find("Найдено: 0") != std::string::npos)
+        {
+            emptyHeaderRow = i;
+            break;
+        }
+    }
+    ASSERT_LT(emptyHeaderRow, frame.lines.size());
+    EXPECT_EQ("Найдено: 0 " + std::string(109, '-'), lineText(frame.lines[emptyHeaderRow]));
+    EXPECT_EQ(120, textColumns(lineText(frame.lines[emptyHeaderRow])));
+    ASSERT_LT(emptyHeaderRow + 1, frame.lines.size());
+    EXPECT_NE(std::string::npos, lineText(frame.lines[emptyHeaderRow + 1]).find("Нет совпадений"));
+
+    // Empty file: header «Найдено: 0» with line above «Файл пуст».
+    ComposerFixture emptyFixture("");
+    ASSERT_TRUE(emptyFixture.open);
+    ASSERT_TRUE(emptyFixture.search.apply(""));
+    emptyFixture.navigator.setResult(emptyFixture.search.state(), emptyFixture.search.count());
+    ScreenComposer emptyComposer(emptyFixture.document, emptyFixture.search, emptyFixture.context,
+                                 emptyFixture.navigator, emptyFixture.marks);
+    const ScreenFrame emptyFrame = emptyComposer.compose(options);
+    std::size_t fileHeaderRow = emptyFrame.lines.size();
+    for (std::size_t i = 0; i < emptyFrame.lines.size(); ++i)
+    {
+        if (lineText(emptyFrame.lines[i]).find("Найдено: 0") != std::string::npos)
+        {
+            fileHeaderRow = i;
+            break;
+        }
+    }
+    ASSERT_LT(fileHeaderRow, emptyFrame.lines.size());
+    EXPECT_EQ("Найдено: 0 " + std::string(109, '-'), lineText(emptyFrame.lines[fileHeaderRow]));
+    EXPECT_EQ(120, textColumns(lineText(emptyFrame.lines[fileHeaderRow])));
+    ASSERT_LT(fileHeaderRow + 1, emptyFrame.lines.size());
+    EXPECT_NE(std::string::npos, lineText(emptyFrame.lines[fileHeaderRow + 1]).find("Файл пуст"));
+
+    // Before a search is applied (None): no header and no separator line.
+    ComposerFixture noneFixture(bigLog(100));
+    ASSERT_TRUE(noneFixture.open);
+    ScreenComposer noneComposer(noneFixture.document, noneFixture.search, noneFixture.context, noneFixture.navigator,
+                                noneFixture.marks);
+    ScreenOptions noneOptions;
+    noneOptions.width = 80;
+    noneOptions.height = 24;
+    const ScreenFrame noneFrame = noneComposer.compose(noneOptions);
+    ASSERT_EQ(24u, noneFrame.lines.size());
+    for (int i = 0; i < 23; ++i)
+        EXPECT_TRUE(noneFrame.lines[static_cast<std::size_t>(i)].empty()) << i;
+    const std::string noneText = frameText(noneFrame);
+    EXPECT_EQ(std::string::npos, noneText.find("Найдено:"));
+    for (const auto &line : noneFrame.lines)
+        EXPECT_EQ(std::string::npos, lineText(line).find('-')) << lineText(line);
 }
 
 TEST(ScreenComposerTest, InvalidRegexKeepsPreviousHighlightAndShowsError)

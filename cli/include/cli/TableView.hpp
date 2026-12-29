@@ -60,6 +60,7 @@ public:
 
     static std::string plainText(const StyledLine &line);
     static StyledLine styledText(const std::string &text, TextStyle style, int maxWidth);
+    static StyledLine paddedText(const std::string &text, char fill, TextStyle style, int width);
     static StyledLine truncateLine(const StyledLine &line, int maxWidth);
     static StyledLine sliceLine(const StyledLine &line, int startColumn, int maxWidth);
     static void sanitizeInPlace(std::string &text);
