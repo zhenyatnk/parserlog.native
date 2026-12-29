@@ -60,9 +60,39 @@ cmake .. -G "Visual Studio 18 2026" -A x64 -DPARSERLOG_VERSION=1.2.3
 ctest --test-dir .build -C Release --output-on-failure
 ```
 
-или для отладочной сборки — `-C Debug`. Наборы: `parserlog.native_model`, `parserlog.native_core`, `parserlog.native_cli`.
+или для отладочной сборки — `-C Debug`. Наборы: `parserlog.native_model`, `parserlog.native_core`, `parserlog.native_cli`, `parserlog.native_cli_functional`, `parserlog.native_console` (метка `console`, только Windows).
 
-Workflow `.github/workflows/run-tests.yml` запускается на push и pull request в `master`: собирает проект под Windows x64 в Debug и Release, запускает CTest, публикует XML-отчёты GTest артефактами `test-results-Debug` / `test-results-Release` и отдельным job проверяет компиляцию скрипта установщика.
+Уровни проверки CLI (от кода к реальному терминалу):
+
+1. **Unit- и in-process-тесты** (`parserlog.native_cli`): компоненты, `App` с фальшивым терминалом (`IntegrationTest`), пользовательские сценарии помощником `ScenarioHarness` (`ScenarioHarnessTest`), эталонные экраны (`GoldenScreenTest`), декодеры клавиш и VT-кадр (`Win32KeyDecoderTest`, `PosixKeyDecoderTest`, `VtFrameTest`).
+2. **Процессные функциональные проверки** (`parserlog.native_cli_functional`, метка `functional`): настоящий `parserlog.native_cli.exe` запускается как отдельный процесс без консоли (`cli/test/functional/`), и тесты проверяют коды возврата и содержимое stdout/stderr для `--help`, `--version`, ошибок аргументов, опции `--`, ошибок конфигурации и открытия файла лога, автопоиска `parserlog.config.json` рядом с настоящим исполняемым файлом (через копию exe во временный каталог) и отказ от входа в интерактивный режим без консоли. Каждый запуск ограничен таймаутом: зависший процесс завершается, а тест падает с командой, таймаутом и накопленным выводом. Запуск одного набора:
+
+   ```
+   ctest --test-dir .build -C Release -R functional --output-on-failure
+   ```
+
+3. **Сценарии в настоящей псевдоконсоли** (`parserlog.native_console`, метка `console`, только Windows): exe запускается внутри псевдотерминала Windows (ConPTY), клавиши подаются VT-последовательностями, экран разбирается мини-эмулятором `VtScreen`. Проверяются вход в альтернативный экран и восстановление терминала после `q`, поиск через настоящий ввод с подсветкой совпадений, неотменяемость `Ctrl+C`, перерисовка при изменении размера и реальный буфер обмена. Набор входит в CI наравне с остальными (стабильность на раннере подтверждена спайком); метка позволяет запустить его отдельно или исключить:
+
+   ```
+   ctest --test-dir .build -C Release -L console --output-on-failure
+   ctest --test-dir .build -C Release -LE console
+   ```
+
+   Побочный эффект: оба сценария, нажимающие `Ctrl+C` при выделенной строке (`CtrlCWithSelectedLineKeepsProcessAliveAndRedrawsWithMessage` и `CtrlCCopiesRawContextIntoRealClipboard`), пишут в системный буфер обмена пользователя, запустившего тесты; второй дополнительно читает его и сверяет скопированный текст.
+
+### Эталонные экраны
+
+Набор `GoldenScreenTest` (внутри `parserlog.native_cli`) сравнивает дамп ключевых экранов 140x26 (пустой экран, пустой шаблон, поиск с подсветкой, режим `t`, пометки, ошибка ввода и узкий терминал) с эталонами из `cli/test/golden/*.txt`. Дамп — по две строки на строку экрана: текст и карта стилей (`.` обычный, `H` подсветка, `S` выделение, `X` выделение с подсветкой, `M` пометка, `E` ошибка, `#` заголовок, `s` статус). При намеренном изменении интерфейса тест падает с построчным диффом; обновить эталоны:
+
+```
+$env:PARSERLOG_UPDATE_SNAPSHOTS=1
+.build\bin\Release\parserlog.native_cli_test.exe --gtest_filter=GoldenScreenTest.*
+Remove-Item Env:PARSERLOG_UPDATE_SNAPSHOTS
+```
+
+После обновления прогоните тесты без переменной и проверьте дифф эталонов в pull request — по нему видно каждое изменение экрана.
+
+Workflow `.github/workflows/run-tests.yml` запускается на push и pull request в `master`: собирает проект под Windows x64 в Debug и Release, запускает все наборы CTest, публикует XML-отчёты GTest артефактами `test-results-Debug` / `test-results-Release` и отдельным job проверяет компиляцию скрипта установщика. Отчёты лежат в `.build/**/*_test.xml`; отчёты процессного и консольного наборов пишутся рядом с их exe в `.build/bin/<Конфигурация>/`.
 
 == Установка ==
 

@@ -31,6 +31,8 @@ jobs:
 
     - name: Test
       shell: pwsh
+      # All suites, including the console suite (real pseudo console); its
+      # stability on the runner was confirmed by the ConPTY spike.
       run: ctest --test-dir .build -C ${{ matrix.configuration }} --output-on-failure
 
     - name: Upload test reports
