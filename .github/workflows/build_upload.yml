@@ -22,7 +22,8 @@ jobs:
 
     - name: Test
       shell: pwsh
-      run: ctest --test-dir .build -C Release --output-on-failure
+      # -LE console: the pseudo-terminal suite is opt-in (not confirmed on CI runners yet).
+      run: ctest --test-dir .build -C Release -LE console --output-on-failure
 
     - name: Upload artifact
       uses: actions/upload-artifact@v7

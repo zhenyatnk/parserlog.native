@@ -63,7 +63,8 @@ jobs:
       run: |
         cmake --build build-x64 --config Release --parallel
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        ctest --test-dir build-x64 -C Release --output-on-failure
+        # -LE console: the pseudo-terminal suite is opt-in (not confirmed on CI runners yet).
+        ctest --test-dir build-x64 -C Release -LE console --output-on-failure
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     - name: Build and test x86
@@ -71,7 +72,7 @@ jobs:
       run: |
         cmake --build build-x86 --config Release --parallel
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        ctest --test-dir build-x86 -C Release --output-on-failure
+        ctest --test-dir build-x86 -C Release -LE console --output-on-failure
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     - name: Smoke test (version)
