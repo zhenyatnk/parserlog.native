@@ -31,9 +31,9 @@ jobs:
 
     - name: Test
       shell: pwsh
-      # The console suite (real pseudo terminal) is opt-in until its stability
-      # on a CI runner is confirmed; run it manually with `ctest -L console`.
-      run: ctest --test-dir .build -C ${{ matrix.configuration }} -LE console --output-on-failure
+      # All suites, including the console suite (real pseudo console); its
+      # stability on the runner was confirmed by the ConPTY spike.
+      run: ctest --test-dir .build -C ${{ matrix.configuration }} --output-on-failure
 
     - name: Upload test reports
       if: always()

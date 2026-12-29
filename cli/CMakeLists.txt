@@ -80,9 +80,10 @@ if(WIN32)
     )
 
     # Console-level tests (level [4]): the real CLI executable runs inside a
-    # Windows pseudo console (ConPTY). The suite is opt-in through the label
-    # `console` (ctest -L console) because its stability on a CI runner is
-    # not confirmed (see openspec design.md, «Результат спайка»).
+    # Windows pseudo console (ConPTY). The label `console` allows running the
+    # suite alone (ctest -L console) or excluding it (ctest -LE console); by
+    # default it runs with all other suites — its stability on a CI runner
+    # was confirmed by the ConPTY spike (openspec design.md, «Результат спайка»).
     file(GLOB PARSERLOG_CLI_CONSOLE_TEST_SOURCES CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/test/console/*.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/test/console/*.hpp"

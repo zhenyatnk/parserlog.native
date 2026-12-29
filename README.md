@@ -60,7 +60,7 @@ cmake .. -G "Visual Studio 18 2026" -A x64 -DPARSERLOG_VERSION=1.2.3
 ctest --test-dir .build -C Release --output-on-failure
 ```
 
-или для отладочной сборки — `-C Debug`. Наборы: `parserlog.native_model`, `parserlog.native_core`, `parserlog.native_cli`, `parserlog.native_cli_functional`; набор `parserlog.native_console` (метка `console`) не входит в CI и запускается локально (см. ниже).
+или для отладочной сборки — `-C Debug`. Наборы: `parserlog.native_model`, `parserlog.native_core`, `parserlog.native_cli`, `parserlog.native_cli_functional`, `parserlog.native_console` (метка `console`, только Windows).
 
 Уровни проверки CLI (от кода к реальному терминалу):
 
@@ -71,10 +71,11 @@ ctest --test-dir .build -C Release --output-on-failure
    ctest --test-dir .build -C Release -R functional --output-on-failure
    ```
 
-3. **Сценарии в настоящей псевдоконсоли** (`parserlog.native_console`, метка `console`, только Windows): exe запускается внутри псевдотерминала Windows (ConPTY), клавиши подаются VT-последовательностями, экран разбирается мини-эмулятором `VtScreen`. Проверяются вход в альтернативный экран и восстановление терминала после `q`, поиск через настоящий ввод с подсветкой совпадений, неотменяемость `Ctrl+C`, перерисовка при изменении размера и реальный буфер обмена. Набор **opt-in**: его стабильность на CI-раннере пока не подтверждена, поэтому workflow запускают тесты с `ctest -LE console`; локально полный `ctest` без фильтра включает набор, вручную один набор:
+3. **Сценарии в настоящей псевдоконсоли** (`parserlog.native_console`, метка `console`, только Windows): exe запускается внутри псевдотерминала Windows (ConPTY), клавиши подаются VT-последовательностями, экран разбирается мини-эмулятором `VtScreen`. Проверяются вход в альтернативный экран и восстановление терминала после `q`, поиск через настоящий ввод с подсветкой совпадений, неотменяемость `Ctrl+C`, перерисовка при изменении размера и реальный буфер обмена. Набор входит в CI наравне с остальными (стабильность на раннере подтверждена спайком); метка позволяет запустить его отдельно или исключить:
 
    ```
    ctest --test-dir .build -C Release -L console --output-on-failure
+   ctest --test-dir .build -C Release -LE console
    ```
 
    Побочный эффект: оба сценария, нажимающие `Ctrl+C` при выделенной строке (`CtrlCWithSelectedLineKeepsProcessAliveAndRedrawsWithMessage` и `CtrlCCopiesRawContextIntoRealClipboard`), пишут в системный буфер обмена пользователя, запустившего тесты; второй дополнительно читает его и сверяет скопированный текст.
@@ -91,7 +92,7 @@ Remove-Item Env:PARSERLOG_UPDATE_SNAPSHOTS
 
 После обновления прогоните тесты без переменной и проверьте дифф эталонов в pull request — по нему видно каждое изменение экрана.
 
-Workflow `.github/workflows/run-tests.yml` запускается на push и pull request в `master`: собирает проект под Windows x64 в Debug и Release, запускает CTest без наборов с меткой `console` (`ctest -LE console`), публикует XML-отчёты GTest всех запущенных наборов артефактами `test-results-Debug` / `test-results-Release` и отдельным job проверяет компиляцию скрипта установщика. Отчёты лежат в `.build/**/*_test.xml`; отчёты процессного и консольного наборов пишутся рядом с их exe в `.build/bin/<Конфигурация>/`.
+Workflow `.github/workflows/run-tests.yml` запускается на push и pull request в `master`: собирает проект под Windows x64 в Debug и Release, запускает все наборы CTest, публикует XML-отчёты GTest артефактами `test-results-Debug` / `test-results-Release` и отдельным job проверяет компиляцию скрипта установщика. Отчёты лежат в `.build/**/*_test.xml`; отчёты процессного и консольного наборов пишутся рядом с их exe в `.build/bin/<Конфигурация>/`.
 
 == Установка ==
 
