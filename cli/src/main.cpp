@@ -3,6 +3,7 @@
 #include <cli/Clipboard.hpp>
 #include <cli/JsonConfigLoader.hpp>
 #include <cli/LogDocument.hpp>
+#include <cli/SearchHistoryStore.hpp>
 #include <cli/Terminal.hpp>
 
 #include <filesystem>
@@ -90,7 +91,14 @@ int main(int argc, char **argv)
         PlatformTerminal terminal;
         SystemClipboard clipboard;
         terminal.begin();
-        App app(document, terminal, clipboard);
+        // The history file is touched only from here on: --help, --version,
+        // configuration and log errors, and a missing console leave it alone.
+        // --no-history keeps the history in memory for this session only.
+        std::string historyPath;
+        if (!parsed.options.noHistory)
+            historyPath = parsed.options.hasHistory ? parsed.options.historyPath : defaultSearchHistoryPath();
+        SearchHistoryStore historyStore(historyPath);
+        App app(document, terminal, clipboard, parsed.options.noHistory ? nullptr : &historyStore);
         app.run();
     }
     catch (const std::exception &error)

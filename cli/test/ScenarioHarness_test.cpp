@@ -169,6 +169,266 @@ TEST(ScenarioHarnessTest, LayoutIndependentSlashCodesActivateInput)
         .expectScreenContains("Введите /");
 }
 
+// --- Search pattern history -------------------------------------------------
+
+TEST(ScenarioHarnessTest, PatternHistoryBrowsedByArrowsAndPrefilledAfterReset)
+{
+    ScenarioEnv env(sampleLogContent());
+    Scenario scenario(env.app(), env.terminal(), env.clipboard(), "история шаблонов");
+    scenario.applyPattern("ERROR")
+        .expectScreenContains("Найдено: 5")
+        .applyPattern("ordinary")
+        .expectScreenContains("Найдено: 13")
+        // Re-applying ERROR makes it the last pattern of the history.
+        .applyPattern("ERROR")
+        .expectScreenContains("Найдено: 5")
+        .press(Key::Slash)
+        .expectInputBuffer("ERROR")
+        .expectScreenContains("/ERROR")
+        // Up walks to the older pattern and stops at its edge.
+        .press(Key::Up)
+        .expectInputBuffer("ordinary")
+        .press(Key::Up)
+        .expectInputBuffer("ordinary")
+        // Down walks back and stops at the newest pattern.
+        .press(Key::Down)
+        .expectInputBuffer("ERROR")
+        .press(Key::Down)
+        .expectInputBuffer("ERROR")
+        .press(Key::Esc)
+        .expectState(AppState::Normal)
+        .expectScreenContains("Найдено: 5")
+        // The reset keeps the history: '/' offers the last pattern again.
+        .type("r")
+        .expectScreenContains("Введите /")
+        .press(Key::Slash)
+        .expectInputBuffer("ERROR")
+        .press(Key::Up)
+        .expectInputBuffer("ordinary")
+        // Enter applies the browsed pattern; it becomes the last one.
+        .enter()
+        .expectState(AppState::Normal)
+        .expectScreenContains("Поиск: ordinary")
+        .expectScreenContains("Найдено: 13")
+        .press(Key::Slash)
+        .expectInputBuffer("ordinary")
+        .press(Key::Up)
+        .expectInputBuffer("ERROR");
+}
+
+TEST(ScenarioHarnessTest, PatternHistorySkipsInvalidRegexAndKeepsZeroMatchPattern)
+{
+    ScenarioEnv env(sampleLogContent());
+    Scenario scenario(env.app(), env.terminal(), env.clipboard(), "ошибка regex и история");
+    scenario.applyPattern("ERROR")
+        .expectScreenContains("Найдено: 5")
+        // A pattern without matches is applied and remembered.
+        .applyPattern("no-such-text")
+        .expectScreenContains("Нет совпадений")
+        .press(Key::Slash)
+        .expectInputBuffer("no-such-text")
+        .press(Key::Up)
+        .expectInputBuffer("ERROR")
+        .press(Key::Down)
+        .expectInputBuffer("no-such-text")
+        // An invalid regex is not applied and not remembered; the error stays visible.
+        .type("[")
+        .enter()
+        .expectState(AppState::Input)
+        .expectScreenContains("Ошибка регулярного выражения")
+        .expectScreenContains("Нет совпадений")
+        // Text that is not in the history: Up gives the last pattern, the error remains.
+        .press(Key::Up)
+        .expectInputBuffer("no-such-text")
+        .expectScreenContains("Ошибка регулярного выражения")
+        .press(Key::Up)
+        .expectInputBuffer("ERROR")
+        .press(Key::Esc)
+        .expectState(AppState::Normal)
+        // The erroneous text was not remembered: '/' offers the last applied pattern.
+        .press(Key::Slash)
+        .expectInputBuffer("no-such-text");
+}
+
+TEST(ScenarioHarnessTest, EmptyPatternIsKeptInHistoryAndBrowsedLikeOthers)
+{
+    ScenarioEnv env(sampleLogContent());
+    Scenario scenario(env.app(), env.terminal(), env.clipboard(), "пустой шаблон в истории");
+    scenario.applyPattern("ERROR")
+        .expectScreenContains("Найдено: 5")
+        .applyPattern("")
+        .expectScreenContains("Найдено: 21")
+        // The empty pattern is the last one: '/' opens an empty line.
+        .press(Key::Slash)
+        .expectInputBuffer("")
+        // Down has nothing newer than the last entry.
+        .press(Key::Down)
+        .expectInputBuffer("")
+        // Up goes to the older ERROR, Down returns to the empty entry.
+        .press(Key::Up)
+        .expectInputBuffer("ERROR")
+        .press(Key::Down)
+        .expectInputBuffer("")
+        .press(Key::Up)
+        .expectInputBuffer("ERROR")
+        // Up at the oldest entry changes nothing.
+        .press(Key::Up)
+        .expectInputBuffer("ERROR")
+        // Enter applies the browsed pattern.
+        .enter()
+        .expectState(AppState::Normal)
+        .expectScreenContains("Поиск: ERROR")
+        .expectScreenContains("Найдено: 5");
+}
+
+TEST(ScenarioHarnessTest, PatternHistoryFromUnknownTextAndKJAreCharacters)
+{
+    ScenarioEnv env(sampleLogContent());
+    Scenario scenario(env.app(), env.terminal(), env.clipboard(), "текст не из истории");
+    scenario.applyPattern("ERROR")
+        .expectScreenContains("Найдено: 5")
+        .applyPattern("ordinary")
+        .expectScreenContains("Найдено: 13")
+        // Shift+/ starts from an empty line, which is not in the history.
+        .press(Key::ShiftSlash)
+        .expectInputBuffer("")
+        .press(Key::Down)
+        .expectInputBuffer("")
+        .type("abc")
+        .expectInputBuffer("abc")
+        // Text that is not in the history: Down changes nothing, Up gives the last pattern.
+        .press(Key::Down)
+        .expectInputBuffer("abc")
+        .press(Key::Up)
+        .expectInputBuffer("ordinary")
+        // 'k' and 'j' are typed in input mode; the edited text is unknown again.
+        .type("k")
+        .type("j")
+        .expectInputBuffer("ordinarykj")
+        .press(Key::Down)
+        .expectInputBuffer("ordinarykj")
+        .press(Key::Up)
+        .expectInputBuffer("ordinary")
+        // Esc discards the input: results and selection stay.
+        .press(Key::Esc)
+        .expectState(AppState::Normal)
+        .expectSelection(0)
+        .expectScreenContains("Найдено: 13");
+}
+
+TEST(ScenarioHarnessTest, PatternHistoryIsEmptyBeforeFirstSearch)
+{
+    ScenarioEnv env(sampleLogContent());
+    Scenario scenario(env.app(), env.terminal(), env.clipboard(), "пустая история");
+    scenario.expectScreenContains("Введите /")
+        // Before the first search the line is empty and the arrows change nothing.
+        .press(Key::Slash)
+        .expectInputBuffer("")
+        .press(Key::Up)
+        .expectInputBuffer("")
+        .press(Key::Down)
+        .expectInputBuffer("")
+        .press(Key::Esc)
+        .expectState(AppState::Normal)
+        .expectScreenContains("Введите /")
+        // Outside input mode the arrows still navigate over the found lines.
+        .applyPattern("ERROR")
+        .expectSelection(0)
+        .press(Key::Down)
+        .expectSelection(1)
+        .press(Key::Up)
+        .expectSelection(0)
+        // After the first search '/' offers it.
+        .press(Key::Slash)
+        .expectInputBuffer("ERROR");
+}
+
+TEST(ScenarioHarnessTest, BrowsingKeepsSelectionResultsAndRegexErrorOnScreen)
+{
+    ScenarioEnv env(sampleLogContent());
+    Scenario scenario(env.app(), env.terminal(), env.clipboard(), "листание меняет только текст");
+    scenario.applyPattern("ERROR")
+        .expectScreenContains("Найдено: 5")
+        .applyPattern("ordinary")
+        .expectScreenContains("Найдено: 13")
+        .applyPattern("ERROR")
+        .expectScreenContains("Найдено: 5")
+        .press(Key::Down)
+        .expectSelection(1)
+        // An invalid edit shows the regex error and keeps the results and the selection.
+        .press(Key::Slash)
+        .expectInputBuffer("ERROR")
+        .type("[")
+        .enter()
+        .expectState(AppState::Input)
+        .expectInputBuffer("ERROR[")
+        .expectScreenContains("Ошибка регулярного выражения")
+        .expectScreenContains("Найдено: 5")
+        .expectSelection(1)
+        // The edited text is not in the history: Up gives the last pattern; the error,
+        // the results and the selection stay on screen.
+        .press(Key::Up)
+        .expectInputBuffer("ERROR")
+        .expectScreenContains("Ошибка регулярного выражения")
+        .expectScreenContains("Найдено: 5")
+        .expectSelection(1)
+        .press(Key::Up)
+        .expectInputBuffer("ordinary")
+        .expectScreenContains("Ошибка регулярного выражения")
+        .expectSelection(1)
+        .press(Key::Down)
+        .expectInputBuffer("ERROR")
+        .expectScreenContains("Ошибка регулярного выражения")
+        .expectSelection(1)
+        // Esc cancels the input and clears the error; the search stays as it was.
+        .press(Key::Esc)
+        .expectState(AppState::Normal)
+        .expectScreenDoesNotContain("Ошибка регулярного выражения")
+        .expectSelection(1)
+        .expectScreenContains("Поиск: ERROR")
+        .expectScreenContains("Найдено: 5")
+        // Outside input mode the arrows still navigate and '/' offers the last pattern.
+        .press(Key::Slash)
+        .expectInputBuffer("ERROR")
+        .press(Key::Esc)
+        .press(Key::Down)
+        .expectSelection(2)
+        .press(Key::Up)
+        .expectSelection(1)
+        .expectScreenContains("Найдено: 5")
+        .press(Key::Slash)
+        .expectInputBuffer("ERROR");
+}
+
+TEST(ScenarioHarnessTest, InvalidFirstSearchKeepsHistoryEmptyAndArrowsChangeNothing)
+{
+    ScenarioEnv env(sampleLogContent());
+    Scenario scenario(env.app(), env.terminal(), env.clipboard(), "ошибочный первый поиск");
+    scenario.expectScreenContains("Введите /")
+        // The very first search is invalid: the history stays empty.
+        .press(Key::Slash)
+        .expectInputBuffer("")
+        .type("[")
+        .enter()
+        .expectState(AppState::Input)
+        .expectInputBuffer("[")
+        .expectScreenContains("Ошибка регулярного выражения")
+        // With an empty history the arrows change neither the text nor the error.
+        .press(Key::Up)
+        .expectInputBuffer("[")
+        .expectScreenContains("Ошибка регулярного выражения")
+        .press(Key::Down)
+        .expectInputBuffer("[")
+        .expectScreenContains("Ошибка регулярного выражения")
+        // Esc cancels the input: the empty screen is back, and '/' opens an empty line.
+        .press(Key::Esc)
+        .expectState(AppState::Normal)
+        .expectScreenContains("Введите /")
+        .expectScreenDoesNotContain("Ошибка регулярного выражения")
+        .press(Key::Slash)
+        .expectInputBuffer("");
+}
+
 // --- Navigation with centering (checklist 8.2) ------------------------------
 
 TEST(ScenarioHarnessTest, NavigationMovesOverMatchesAndRecentersContext)

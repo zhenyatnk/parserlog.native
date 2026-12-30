@@ -11,6 +11,9 @@ struct CliOptions
     bool help = false;
     bool hasConfig = false;
     std::string configPath;
+    bool hasHistory = false;
+    std::string historyPath;
+    bool noHistory = false;
     std::string logPath;
 };
 

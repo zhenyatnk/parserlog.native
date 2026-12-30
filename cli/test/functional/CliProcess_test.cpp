@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "../TestUtil.hpp"
 
@@ -35,6 +36,14 @@ void expectArgumentError(const ProcessResult &result)
     EXPECT_TRUE(result.out.empty()) << describeProcess(result);
 }
 
+std::vector<std::string> directoryEntries(const std::string &directory)
+{
+    std::vector<std::string> names;
+    for (const auto &entry : std::filesystem::directory_iterator(utf8ToWide(directory)))
+        names.push_back(wideToUtf8(entry.path().filename().wstring()));
+    return names;
+}
+
 } // namespace
 
 // --- Arguments: --help / --version -----------------------------------------
@@ -47,6 +56,63 @@ TEST(CliProcessTest, LongHelpPrintsUsageToStdOut)
 TEST(CliProcessTest, ShortHelpPrintsUsageToStdOut)
 {
     expectHelpOnStdOut(CliRunner().run({"-h"}));
+}
+
+TEST(CliProcessTest, HelpMentionsPatternHistoryAndInputModeArrows)
+{
+    const ProcessResult result = CliRunner().run({"--help"});
+    expectHelpOnStdOut(result);
+    EXPECT_NE(std::string::npos, result.out.find("история шаблонов сохраняется")) << describeProcess(result);
+    EXPECT_NE(std::string::npos, result.out.find("листают историю шаблонов")) << describeProcess(result);
+}
+
+TEST(CliProcessTest, HelpMentionsHistoryOptions)
+{
+    const ProcessResult result = CliRunner().run({"--help"});
+    expectHelpOnStdOut(result);
+    EXPECT_NE(std::string::npos, result.out.find("--history <файл>")) << describeProcess(result);
+    EXPECT_NE(std::string::npos, result.out.find("--no-history")) << describeProcess(result);
+    // The default path is split over lines; both halves must arrive intact.
+    const std::string out = normalizeNewlines(result.out);
+    EXPECT_NE(std::string::npos, out.find("%APPDATA%\\parserlog.native\\\n")) << describeProcess(result);
+    EXPECT_NE(std::string::npos, out.find("$XDG_DATA_HOME/parserlog.native/search-history.json")) << describeProcess(result);
+    EXPECT_NE(std::string::npos, result.out.find("Хранит шаблоны открытым текстом.")) << describeProcess(result);
+}
+
+TEST(CliProcessTest, HelpPrintsApprovedHistoryEntriesVerbatim)
+{
+    const ProcessResult result = CliRunner().run({"--help"});
+    expectHelpOnStdOut(result);
+    // The multi-line entries exactly as approved (design.md, decision 7): this
+    // also checks that the em dash and the Cyrillic text reach stdout intact.
+    const std::string out = normalizeNewlines(result.out);
+    const std::string continuation(25, ' ');
+    EXPECT_NE(std::string::npos, out.find(
+        "  Enter                  Применить введённый шаблон. Успешно применённый шаблон\n" + continuation +
+        "запоминается в истории шаблонов (последний — в конце)\n" + continuation +
+        "и сохраняется в файле истории между запусками.\n")) << describeProcess(result);
+    EXPECT_NE(std::string::npos, out.find(
+        "  r                      Сброс поиска, результатов, выделения, окружения и пометок;\n" + continuation +
+        "история шаблонов сохраняется.\n")) << describeProcess(result);
+    EXPECT_NE(std::string::npos, out.find(
+        "  Up/Down, k/j           Перейти к предыдущей/следующей найденной строке.\n" + continuation +
+        "В режиме ввода Up/Down листают историю шаблонов:\n" + continuation +
+        "Up — более старый шаблон, Down — более новый.\n")) << describeProcess(result);
+    EXPECT_NE(std::string::npos, out.find(
+        "  /                      Начать ввод шаблона поиска (regex ECMAScript) с\n" + continuation +
+        "подстановкой последнего применённого шаблона\n" + continuation + "(в том числе после сброса поиска);\n" +
+        continuation + "клавиша распознаётся независимо от раскладки.\n")) << describeProcess(result);
+    EXPECT_NE(std::string::npos, out.find(
+        "  --history <файл>       Файл истории шаблонов поиска (JSON) вместо стандартного\n" + continuation +
+        "в профиле пользователя: %APPDATA%\\parserlog.native\\\n" + continuation +
+        "search-history.json в Windows или\n" + continuation +
+        "$XDG_DATA_HOME/parserlog.native/search-history.json\n" + continuation +
+        "в POSIX. Хранит шаблоны открытым текстом. Не более\n" + continuation +
+        "одного раза и не вместе с --no-history.\n")) << describeProcess(result);
+    EXPECT_NE(std::string::npos, out.find(
+        "  --no-history           Не читать и не записывать историю шаблонов поиска —\n" + continuation +
+        "только в памяти за сеанс. Не более одного раза и не\n" + continuation +
+        "вместе с --history.\n")) << describeProcess(result);
 }
 
 TEST(CliProcessTest, VersionPrintsExactVersionToStdOut)
@@ -96,6 +162,77 @@ TEST(CliProcessTest, UnknownOptionIsArgumentError)
     const ProcessResult result = CliRunner().run({"--unknown", file.path()});
     expectArgumentError(result);
     EXPECT_NE(std::string::npos, result.err.find("--unknown")) << describeProcess(result);
+}
+
+TEST(CliProcessTest, HistoryAndNoHistoryTogetherIsArgumentError)
+{
+    TempDir dir("functional_history_conflict");
+    TempFile file(sampleLogContent(), "functional_history_conflict_log");
+    const std::string history = dir.path() + "\\search-history.json";
+
+    const ProcessResult historyFirst = CliRunner().run({"--history", history, "--no-history", file.path()});
+    expectArgumentError(historyFirst);
+    EXPECT_NE(std::string::npos, historyFirst.err.find("нельзя указывать вместе")) << describeProcess(historyFirst);
+    EXPECT_NE(std::string::npos, historyFirst.err.find("--history")) << describeProcess(historyFirst);
+    EXPECT_NE(std::string::npos, historyFirst.err.find("--no-history")) << describeProcess(historyFirst);
+
+    const ProcessResult noHistoryFirst = CliRunner().run({"--no-history", file.path(), "--history", history});
+    expectArgumentError(noHistoryFirst);
+    EXPECT_NE(std::string::npos, noHistoryFirst.err.find("нельзя указывать вместе")) << describeProcess(noHistoryFirst);
+
+    // The argument error comes before anything touches the file.
+    EXPECT_TRUE(directoryEntries(dir.path()).empty());
+}
+
+TEST(CliProcessTest, HistoryWithoutValueAndRepeatedOptionsAreArgumentErrors)
+{
+    TempDir dir("functional_history_repeat");
+    TempFile file(sampleLogContent(), "functional_history_repeat_log");
+    const std::string history = dir.path() + "\\search-history.json";
+
+    // '--history' as the last argument has no value (the log path before it is
+    // the positional argument, not the value).
+    const ProcessResult noValue = CliRunner().run({file.path(), "--history"});
+    expectArgumentError(noValue);
+    EXPECT_NE(std::string::npos, noValue.err.find("требует значения")) << describeProcess(noValue);
+
+    const ProcessResult emptyValue = CliRunner().run({"--history", "", file.path()});
+    expectArgumentError(emptyValue);
+    EXPECT_NE(std::string::npos, emptyValue.err.find("непустого значения")) << describeProcess(emptyValue);
+
+    const ProcessResult repeatedHistory = CliRunner().run({"--history", history, "--history", history, file.path()});
+    expectArgumentError(repeatedHistory);
+    EXPECT_NE(std::string::npos, repeatedHistory.err.find("более одного раза")) << describeProcess(repeatedHistory);
+
+    const ProcessResult repeatedNoHistory = CliRunner().run({"--no-history", "--no-history", file.path()});
+    expectArgumentError(repeatedNoHistory);
+    EXPECT_NE(std::string::npos, repeatedNoHistory.err.find("более одного раза")) << describeProcess(repeatedNoHistory);
+
+    EXPECT_TRUE(directoryEntries(dir.path()).empty());
+}
+
+TEST(CliProcessTest, HistoryFileIsNotTouchedBeforeInteractiveMode)
+{
+    // The history file is read and written by the interactive session only.
+    // Without a console the CLI stops before the session, so neither option
+    // may leave a directory or a file behind — the writing itself (after the
+    // first applied pattern) is covered by the console-level suite.
+    TempDir dir("functional_history_no_console");
+    TempFile file(sampleLogContent(), "functional_history_no_console_log");
+    const std::string history = dir.path() + "\\nested\\search-history.json";
+
+    const ProcessResult withHistory = CliRunner().run({"--history", history, file.path()});
+    CliRunner::expectCompleted(withHistory);
+    // The refusal comes from the missing console (code 1), not from the arguments (code 2 + usage).
+    EXPECT_EQ(1u, withHistory.exitCode) << describeProcess(withHistory);
+    EXPECT_EQ(std::string::npos, withHistory.err.find(kUsageHint)) << describeProcess(withHistory);
+    EXPECT_FALSE(std::filesystem::exists(utf8ToWide(history))) << describeProcess(withHistory);
+    EXPECT_TRUE(directoryEntries(dir.path()).empty()) << describeProcess(withHistory);
+
+    const ProcessResult noHistory = CliRunner().run({"--no-history", file.path()});
+    CliRunner::expectCompleted(noHistory);
+    EXPECT_EQ(1u, noHistory.exitCode) << describeProcess(noHistory);
+    EXPECT_TRUE(directoryEntries(dir.path()).empty()) << describeProcess(noHistory);
 }
 
 TEST(CliProcessTest, DoubleDashTreatsDashPrefixedPathAsLogFile)

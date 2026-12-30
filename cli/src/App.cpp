@@ -22,13 +22,16 @@ void removeLastUtf8Char(std::string &text)
 
 } // namespace
 
-App::App(LogDocument &document, Terminal &terminal, Clipboard &clipboard)
-    : m_Document(document), m_Terminal(terminal), m_Clipboard(clipboard), m_ThreadIndex(document),
-      m_Context(document, m_ThreadIndex), m_Composer(document, m_Search, m_Context, m_Navigator, m_Marks)
+App::App(LogDocument &document, Terminal &terminal, Clipboard &clipboard, SearchHistoryStore *historyStore)
+    : m_Document(document), m_Terminal(terminal), m_Clipboard(clipboard), m_HistoryStore(historyStore),
+      m_ThreadIndex(document), m_Context(document, m_ThreadIndex),
+      m_Composer(document, m_Search, m_Context, m_Navigator, m_Marks)
 {
     m_Search.setDocument(&m_Document);
     m_Search.setMarks(&m_Marks);
     m_Navigator.clear();
+    if (m_HistoryStore)
+        m_History.setEntries(m_HistoryStore->load());
 }
 
 void App::setStatus(const std::string &message, bool isError)
@@ -96,6 +99,10 @@ void App::applyInput()
 {
     if (m_Search.apply(m_InputBuffer))
     {
+        m_History.add(m_InputBuffer);
+        // Persisted at once, so that the pattern survives even an abnormal exit.
+        if (m_HistoryStore)
+            m_HistoryStore->save(m_History.entries());
         m_State = AppState::Normal;
         m_InputBuffer.clear();
         m_TextScrollOffset = 0;
@@ -191,7 +198,10 @@ void App::handleNormalKey(const KeyEvent &event)
     if (event.key == Key::Slash || (event.key == Key::Char && event.text == "/"))
     {
         m_State = AppState::Input;
-        m_InputBuffer = m_Search.pattern();
+        // The last applied pattern of the history, which survives a reset and
+        // a restart; an empty history gives an empty line.
+        const std::optional<std::string> last = m_History.last();
+        m_InputBuffer = last ? *last : std::string();
         return;
     }
     if (event.key == Key::ShiftSlash || (event.key == Key::Char && event.text == "?"))
@@ -302,6 +312,22 @@ void App::handleInputKey(const KeyEvent &event)
     if (event.key == Key::Backspace)
     {
         removeLastUtf8Char(m_InputBuffer);
+        return;
+    }
+    // Up/Down browse the pattern history: the position is computed from the
+    // input text alone, so editing the text starts from a new position.
+    if (event.key == Key::Up)
+    {
+        std::string replacement;
+        if (m_History.older(m_InputBuffer, replacement))
+            m_InputBuffer = replacement;
+        return;
+    }
+    if (event.key == Key::Down)
+    {
+        std::string replacement;
+        if (m_History.newer(m_InputBuffer, replacement))
+            m_InputBuffer = replacement;
         return;
     }
     if (event.key == Key::Enter || (event.key == Key::CtrlM && event.ambiguousCr))
