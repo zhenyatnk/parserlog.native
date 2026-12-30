@@ -8,12 +8,14 @@
 
 #include <cstdio>
 #include <deque>
+#include <filesystem>
 #include <string>
 #include <vector>
 
 #include "TestUtil.hpp"
 
 using namespace parserlog::native::cli;
+using parserlog::native::cli::test::TempDir;
 using parserlog::native::cli::test::TempFile;
 
 namespace {
@@ -298,12 +300,12 @@ TEST(AppTest, SlashPrefillsPreviousPatternAndShiftSlashClearsIt)
     EXPECT_EQ("ordinary", app.inputBuffer());
     press(app, Key::Esc);
 
-    // After reset the next input starts empty again.
+    // After reset '/' prefills the last pattern from the session history.
     app.handleKey(charEvent("r"));
     EXPECT_EQ(SearchState::None, app.search().state());
     app.handleKey(charEvent("/"));
     EXPECT_EQ(AppState::Input, app.state());
-    EXPECT_TRUE(app.inputBuffer().empty());
+    EXPECT_EQ("ordinary", app.inputBuffer());
     press(app, Key::Esc);
 
     // Cancelling an invalid prefilled edit keeps the previous pattern for the next '/'.
@@ -359,6 +361,543 @@ TEST(AppTest, SlashAndShiftSlashAreLayoutIndependent)
     EXPECT_EQ(AppState::Normal, app.state());
     EXPECT_EQ("ER?", app.search().pattern());
     EXPECT_EQ(SearchState::Matches, app.search().state());
+}
+
+// --- Search pattern history -------------------------------------------------
+
+TEST(AppTest, SlashPrefillsLastHistoryPatternAfterResetByRAndEsc)
+{
+    AppFixture fixture(makeTraceLog(100));
+    ASSERT_TRUE(fixture.open);
+    App app(fixture.document, fixture.terminal, fixture.clipboard);
+    applyPattern(app, "ERROR");
+    applyPattern(app, "ordinary");
+
+    // 'r' clears the screen but keeps the history: '/' offers the last pattern.
+    app.handleKey(charEvent("r"));
+    EXPECT_EQ(SearchState::None, app.search().state());
+    app.handleKey(charEvent("/"));
+    EXPECT_EQ(AppState::Input, app.state());
+    EXPECT_EQ("ordinary", app.inputBuffer());
+    press(app, Key::Up);
+    EXPECT_EQ("ERROR", app.inputBuffer());
+    press(app, Key::Esc);
+    EXPECT_EQ(AppState::Normal, app.state());
+
+    // Re-applying ERROR makes it the last pattern; Esc outside input keeps the history too.
+    applyPattern(app, "ERROR");
+    press(app, Key::Esc);
+    EXPECT_EQ(SearchState::None, app.search().state());
+    app.handleKey(charEvent("/"));
+    EXPECT_EQ(AppState::Input, app.state());
+    EXPECT_EQ("ERROR", app.inputBuffer());
+    press(app, Key::Esc);
+
+    // Shift+/ still starts from an empty line after a reset.
+    press(app, Key::ShiftSlash);
+    EXPECT_EQ(AppState::Input, app.state());
+    EXPECT_TRUE(app.inputBuffer().empty());
+    press(app, Key::Esc);
+
+    EXPECT_EQ((std::vector<std::string>{"ordinary", "ERROR"}), app.history().entries());
+}
+
+TEST(AppTest, HistoryRecordsAppliedPatternsInOrderAndMovesReappliedToEnd)
+{
+    AppFixture fixture(makeTraceLog(100));
+    ASSERT_TRUE(fixture.open);
+    App app(fixture.document, fixture.terminal, fixture.clipboard);
+    EXPECT_TRUE(app.history().empty());
+
+    applyPattern(app, "ERROR");
+    applyPattern(app, "ordinary");
+    applyPattern(app, "ERROR happened");
+    EXPECT_EQ((std::vector<std::string>{"ERROR", "ordinary", "ERROR happened"}), app.history().entries());
+
+    // A re-applied pattern is not duplicated: it becomes the last one.
+    applyPattern(app, "ERROR");
+    EXPECT_EQ((std::vector<std::string>{"ordinary", "ERROR happened", "ERROR"}), app.history().entries());
+    ASSERT_TRUE(app.history().last().has_value());
+    EXPECT_EQ("ERROR", app.history().last().value());
+}
+
+TEST(AppTest, HistorySkipsInvalidRegexButKeepsZeroMatchAndEmptyPatterns)
+{
+    AppFixture fixture(makeTraceLog(100));
+    ASSERT_TRUE(fixture.open);
+    App app(fixture.document, fixture.terminal, fixture.clipboard);
+
+    applyPattern(app, "ERROR");
+    EXPECT_EQ((std::vector<std::string>{"ERROR"}), app.history().entries());
+
+    // A regex error leaves the history untouched.
+    press(app, Key::ShiftSlash);
+    type(app, "[");
+    press(app, Key::Enter);
+    EXPECT_EQ(AppState::Input, app.state());
+    EXPECT_FALSE(app.search().error().empty());
+    EXPECT_EQ((std::vector<std::string>{"ERROR"}), app.history().entries());
+    press(app, Key::Esc);
+    EXPECT_EQ(AppState::Normal, app.state());
+
+    // Zero matches is a successful application.
+    applyPattern(app, "zzz-no-such-text");
+    EXPECT_EQ(SearchState::Empty, app.search().state());
+    EXPECT_EQ((std::vector<std::string>{"ERROR", "zzz-no-such-text"}), app.history().entries());
+
+    // So is the empty pattern.
+    applyPattern(app, "");
+    EXPECT_EQ(SearchState::AllLines, app.search().state());
+    EXPECT_EQ((std::vector<std::string>{"ERROR", "zzz-no-such-text", ""}), app.history().entries());
+    ASSERT_TRUE(app.history().last().has_value());
+    EXPECT_EQ("", app.history().last().value());
+}
+
+TEST(AppTest, InputArrowsBrowseHistoryFromMatchingText)
+{
+    AppFixture fixture(makeTraceLog(100));
+    ASSERT_TRUE(fixture.open);
+    App app(fixture.document, fixture.terminal, fixture.clipboard);
+    applyPattern(app, "ERR");
+    applyPattern(app, "WARN");
+    applyPattern(app, "INFO");
+    ASSERT_EQ(SearchState::Matches, app.search().state());
+    press(app, Key::Down);
+    ASSERT_EQ(1u, app.navigator().selection());
+
+    press(app, Key::Slash);
+    EXPECT_EQ("INFO", app.inputBuffer());
+    press(app, Key::Up);
+    EXPECT_EQ("WARN", app.inputBuffer());
+    press(app, Key::Up);
+    EXPECT_EQ("ERR", app.inputBuffer());
+    // Beyond the oldest entry nothing changes.
+    press(app, Key::Up);
+    EXPECT_EQ("ERR", app.inputBuffer());
+    press(app, Key::Down);
+    EXPECT_EQ("WARN", app.inputBuffer());
+    press(app, Key::Down);
+    EXPECT_EQ("INFO", app.inputBuffer());
+    // Beyond the newest entry nothing changes.
+    press(app, Key::Down);
+    EXPECT_EQ("INFO", app.inputBuffer());
+
+    // Browsing changes only the input text.
+    EXPECT_EQ(AppState::Input, app.state());
+    EXPECT_EQ("INFO", app.search().pattern());
+    EXPECT_EQ(SearchState::Matches, app.search().state());
+    EXPECT_EQ(1u, app.navigator().selection());
+}
+
+TEST(AppTest, InputArrowsFromUnknownTextGiveLastOnUpAndNothingOnDown)
+{
+    AppFixture fixture(makeTraceLog(100));
+    ASSERT_TRUE(fixture.open);
+    App app(fixture.document, fixture.terminal, fixture.clipboard);
+    applyPattern(app, "ERR");
+    applyPattern(app, "WARN");
+    applyPattern(app, "INFO");
+
+    // Shift+/ starts with an empty line, which is not in the history.
+    press(app, Key::ShiftSlash);
+    EXPECT_EQ(AppState::Input, app.state());
+    EXPECT_TRUE(app.inputBuffer().empty());
+    press(app, Key::Down);
+    EXPECT_TRUE(app.inputBuffer().empty());
+    press(app, Key::Up);
+    EXPECT_EQ("INFO", app.inputBuffer());
+    press(app, Key::Up);
+    EXPECT_EQ("WARN", app.inputBuffer());
+
+    // Edited text is a new position: 'Down' does nothing, 'Up' restarts from the last entry.
+    type(app, "x");
+    EXPECT_EQ("WARNx", app.inputBuffer());
+    press(app, Key::Down);
+    EXPECT_EQ("WARNx", app.inputBuffer());
+    press(app, Key::Up);
+    EXPECT_EQ("INFO", app.inputBuffer());
+}
+
+TEST(AppTest, InputArrowsDoNothingWithEmptyHistory)
+{
+    AppFixture fixture(makeTraceLog(100));
+    ASSERT_TRUE(fixture.open);
+    App app(fixture.document, fixture.terminal, fixture.clipboard);
+    ASSERT_TRUE(app.history().empty());
+
+    app.handleKey(charEvent("/"));
+    EXPECT_EQ(AppState::Input, app.state());
+    EXPECT_TRUE(app.inputBuffer().empty());
+    press(app, Key::Up);
+    press(app, Key::Down);
+    EXPECT_EQ(AppState::Input, app.state());
+    EXPECT_TRUE(app.inputBuffer().empty());
+
+    type(app, "ab");
+    press(app, Key::Up);
+    EXPECT_EQ("ab", app.inputBuffer());
+    press(app, Key::Down);
+    EXPECT_EQ("ab", app.inputBuffer());
+    EXPECT_EQ(AppState::Input, app.state());
+    EXPECT_TRUE(app.history().empty());
+}
+
+TEST(AppTest, InputArrowsKeepRegexErrorSelectionAndScrollOffset)
+{
+    const std::string longMessage = std::string(80, 'a') + "ERROR target " + std::string(50, 'z');
+    std::string content;
+    for (int i = 1; i <= 10; ++i)
+        content += formatted(i, (i % 3) + 1, longMessage + " " + std::to_string(i)) + "\n";
+    AppFixture fixture(content);
+    ASSERT_TRUE(fixture.open);
+    App app(fixture.document, fixture.terminal, fixture.clipboard);
+
+    applyPattern(app, "zzz-no-such-text");
+    applyPattern(app, "ERROR");
+    app.render();
+    press(app, Key::Down);
+    ASSERT_EQ(1u, app.navigator().selection());
+    for (int i = 0; i < 5; ++i)
+        press(app, Key::Right);
+    ASSERT_EQ(5, app.textScrollOffset());
+
+    // An invalid edit keeps the input mode and shows the regex error.
+    press(app, Key::Slash);
+    EXPECT_EQ("ERROR", app.inputBuffer());
+    type(app, "[");
+    press(app, Key::Enter);
+    EXPECT_EQ(AppState::Input, app.state());
+    EXPECT_EQ("ERROR[", app.inputBuffer());
+    ASSERT_FALSE(app.search().error().empty());
+
+    // Browsing replaces the text only: the error, selection and offset stay.
+    press(app, Key::Up);
+    EXPECT_EQ("ERROR", app.inputBuffer());
+    press(app, Key::Up);
+    EXPECT_EQ("zzz-no-such-text", app.inputBuffer());
+    EXPECT_EQ(AppState::Input, app.state());
+    EXPECT_FALSE(app.search().error().empty());
+    EXPECT_EQ("ERROR", app.search().pattern());
+    EXPECT_EQ(1u, app.navigator().selection());
+    EXPECT_EQ(5, app.textScrollOffset());
+    app.render();
+    const std::string footer = TableView::plainText(app.lastFrame().lines.back());
+    EXPECT_NE(std::string::npos, footer.find("Ошибка регулярного выражения"));
+    EXPECT_NE(std::string::npos, footer.find("/zzz-no-such-text"));
+
+    // Esc cancels the input and clears the error; the rest stays as it was.
+    press(app, Key::Esc);
+    EXPECT_EQ(AppState::Normal, app.state());
+    EXPECT_TRUE(app.search().error().empty());
+    EXPECT_EQ(5, app.textScrollOffset());
+    EXPECT_EQ(1u, app.navigator().selection());
+}
+
+TEST(AppTest, HistoryPositionIsNotKeptBetweenInputSessions)
+{
+    AppFixture fixture(makeTraceLog(100));
+    ASSERT_TRUE(fixture.open);
+    App app(fixture.document, fixture.terminal, fixture.clipboard);
+    applyPattern(app, "ERR");
+    applyPattern(app, "WARN");
+    applyPattern(app, "INFO");
+
+    // Walk to WARN, leave, come back: '/' starts from the last pattern again.
+    press(app, Key::Slash);
+    EXPECT_EQ("INFO", app.inputBuffer());
+    press(app, Key::Up);
+    EXPECT_EQ("WARN", app.inputBuffer());
+    press(app, Key::Esc);
+    press(app, Key::Slash);
+    EXPECT_EQ("INFO", app.inputBuffer());
+    press(app, Key::Up);
+    EXPECT_EQ("WARN", app.inputBuffer());
+    press(app, Key::Down);
+    EXPECT_EQ("INFO", app.inputBuffer());
+    press(app, Key::Esc);
+
+    // Walk to the oldest entry, leave, come back: 'Down' has nothing newer.
+    press(app, Key::Slash);
+    EXPECT_EQ("INFO", app.inputBuffer());
+    press(app, Key::Up);
+    press(app, Key::Up);
+    EXPECT_EQ("ERR", app.inputBuffer());
+    press(app, Key::Esc);
+    press(app, Key::Slash);
+    EXPECT_EQ("INFO", app.inputBuffer());
+    press(app, Key::Down);
+    EXPECT_EQ("INFO", app.inputBuffer());
+}
+
+TEST(AppTest, EnterAppliesBrowsedTextAndEscCancelsIt)
+{
+    AppFixture fixture(makeTraceLog(100));
+    ASSERT_TRUE(fixture.open);
+    App app(fixture.document, fixture.terminal, fixture.clipboard);
+    applyPattern(app, "ERR");
+    applyPattern(app, "WARN");
+    ASSERT_EQ("WARN", app.search().pattern());
+
+    // Enter applies the browsed text and moves it to the end of the history.
+    press(app, Key::Slash);
+    EXPECT_EQ("WARN", app.inputBuffer());
+    press(app, Key::Up);
+    EXPECT_EQ("ERR", app.inputBuffer());
+    press(app, Key::Enter);
+    EXPECT_EQ(AppState::Normal, app.state());
+    EXPECT_EQ("ERR", app.search().pattern());
+    EXPECT_EQ((std::vector<std::string>{"WARN", "ERR"}), app.history().entries());
+
+    // Esc discards the browsed text; the active pattern and the history stay.
+    press(app, Key::Slash);
+    EXPECT_EQ("ERR", app.inputBuffer());
+    press(app, Key::Up);
+    EXPECT_EQ("WARN", app.inputBuffer());
+    press(app, Key::Esc);
+    EXPECT_EQ(AppState::Normal, app.state());
+    EXPECT_TRUE(app.inputBuffer().empty());
+    EXPECT_EQ("ERR", app.search().pattern());
+    EXPECT_EQ((std::vector<std::string>{"WARN", "ERR"}), app.history().entries());
+}
+
+TEST(AppTest, KAndJArePlainCharactersInInputMode)
+{
+    AppFixture fixture(makeTraceLog(100));
+    ASSERT_TRUE(fixture.open);
+    App app(fixture.document, fixture.terminal, fixture.clipboard);
+    applyPattern(app, "ERROR");
+    press(app, Key::Down);
+    ASSERT_EQ(1u, app.navigator().selection());
+
+    // 'k' and 'j' are typed, not navigation; 'Up' from the unknown text gives the last pattern.
+    press(app, Key::Slash);
+    EXPECT_EQ("ERROR", app.inputBuffer());
+    app.handleKey(charEvent("k"));
+    app.handleKey(charEvent("j"));
+    EXPECT_EQ("ERRORkj", app.inputBuffer());
+    EXPECT_EQ(1u, app.navigator().selection());
+    press(app, Key::Up);
+    EXPECT_EQ("ERROR", app.inputBuffer());
+
+    app.handleKey(charEvent("k"));
+    EXPECT_EQ("ERRORk", app.inputBuffer());
+    press(app, Key::Down);
+    EXPECT_EQ("ERRORk", app.inputBuffer());
+    EXPECT_EQ(1u, app.navigator().selection());
+    EXPECT_EQ(AppState::Input, app.state());
+}
+
+TEST(AppTest, ArrowsOutsideInputModeStillNavigateAndKeepHistory)
+{
+    AppFixture fixture(makeTraceLog(100));
+    ASSERT_TRUE(fixture.open);
+    App app(fixture.document, fixture.terminal, fixture.clipboard);
+    applyPattern(app, "ERROR");
+    applyPattern(app, "ordinary");
+
+    press(app, Key::Down);
+    EXPECT_EQ(1u, app.navigator().selection());
+    press(app, Key::Up);
+    EXPECT_EQ(0u, app.navigator().selection());
+    EXPECT_EQ((std::vector<std::string>{"ERROR", "ordinary"}), app.history().entries());
+    EXPECT_TRUE(app.inputBuffer().empty());
+    EXPECT_EQ(AppState::Normal, app.state());
+}
+
+TEST(AppTest, HistoryIsNotSharedBetweenAppInstances)
+{
+    AppFixture fixture(makeTraceLog(100));
+    ASSERT_TRUE(fixture.open);
+    App first(fixture.document, fixture.terminal, fixture.clipboard);
+    App second(fixture.document, fixture.terminal, fixture.clipboard);
+
+    applyPattern(first, "ERROR");
+    applyPattern(first, "ordinary");
+    EXPECT_EQ((std::vector<std::string>{"ERROR", "ordinary"}), first.history().entries());
+
+    // The history lives in the App instance, not in the document or the search.
+    EXPECT_TRUE(second.history().empty());
+    second.handleKey(charEvent("/"));
+    EXPECT_EQ(AppState::Input, second.state());
+    EXPECT_TRUE(second.inputBuffer().empty());
+    press(second, Key::Up);
+    press(second, Key::Down);
+    EXPECT_TRUE(second.inputBuffer().empty());
+    EXPECT_EQ(AppState::Input, second.state());
+    EXPECT_TRUE(second.history().empty());
+}
+
+TEST(AppTest, AmbiguousCrInInputModeAppliesAndRecordsHistory)
+{
+    AppFixture fixture(makeTraceLog(100));
+    ASSERT_TRUE(fixture.open);
+    App app(fixture.document, fixture.terminal, fixture.clipboard);
+    applyPattern(app, "ERROR");
+
+    // On POSIX a bare CR arrives as an ambiguous Ctrl+M: inside input mode it is Enter.
+    press(app, Key::ShiftSlash);
+    type(app, "ordinary");
+    KeyEvent carriageReturn;
+    carriageReturn.key = Key::CtrlM;
+    carriageReturn.ambiguousCr = true;
+    app.handleKey(carriageReturn);
+    EXPECT_EQ(AppState::Normal, app.state());
+    EXPECT_TRUE(app.inputBuffer().empty());
+    EXPECT_EQ("ordinary", app.search().pattern());
+    EXPECT_EQ(SearchState::Matches, app.search().state());
+    EXPECT_EQ((std::vector<std::string>{"ERROR", "ordinary"}), app.history().entries());
+
+    // The same key through the invalid-regex path: applied by CR, rejected, not recorded.
+    press(app, Key::ShiftSlash);
+    type(app, "[");
+    app.handleKey(carriageReturn);
+    EXPECT_EQ(AppState::Input, app.state());
+    EXPECT_FALSE(app.search().error().empty());
+    EXPECT_EQ((std::vector<std::string>{"ERROR", "ordinary"}), app.history().entries());
+    press(app, Key::Esc);
+    EXPECT_EQ(AppState::Normal, app.state());
+
+    // Without the ambiguity Ctrl+M is not Enter: the text stays unapplied and unrecorded.
+    app.handleKey(charEvent("/"));
+    EXPECT_EQ("ordinary", app.inputBuffer());
+    type(app, " line");
+    press(app, Key::CtrlM);
+    EXPECT_EQ(AppState::Input, app.state());
+    EXPECT_EQ("ordinary line", app.inputBuffer());
+    EXPECT_EQ("ordinary", app.search().pattern());
+    EXPECT_EQ((std::vector<std::string>{"ERROR", "ordinary"}), app.history().entries());
+}
+
+TEST(AppTest, InvalidRegexIsNotRecordedAndSingleEntryHistoryDoesNotBrowse)
+{
+    AppFixture fixture(makeTraceLog(100));
+    ASSERT_TRUE(fixture.open);
+    App app(fixture.document, fixture.terminal, fixture.clipboard);
+    applyPattern(app, "ERR");
+    ASSERT_EQ((std::vector<std::string>{"ERR"}), app.history().entries());
+
+    // The invalid pattern is neither applied nor recorded.
+    press(app, Key::ShiftSlash);
+    type(app, "[");
+    press(app, Key::Enter);
+    EXPECT_EQ(AppState::Input, app.state());
+    EXPECT_EQ("[", app.inputBuffer());
+    EXPECT_FALSE(app.search().error().empty());
+    EXPECT_EQ((std::vector<std::string>{"ERR"}), app.history().entries());
+    press(app, Key::Esc);
+    EXPECT_EQ(AppState::Normal, app.state());
+    EXPECT_TRUE(app.search().error().empty());
+
+    // '/' still offers ERR, and with a single entry neither arrow changes the text.
+    app.handleKey(charEvent("/"));
+    EXPECT_EQ("ERR", app.inputBuffer());
+    press(app, Key::Up);
+    EXPECT_EQ("ERR", app.inputBuffer());
+    press(app, Key::Down);
+    EXPECT_EQ("ERR", app.inputBuffer());
+    EXPECT_EQ(AppState::Input, app.state());
+    press(app, Key::Esc);
+    EXPECT_EQ((std::vector<std::string>{"ERR"}), app.history().entries());
+}
+
+TEST(AppTest, CancelledTypedTextIsNotRecorded)
+{
+    AppFixture fixture(makeTraceLog(100));
+    ASSERT_TRUE(fixture.open);
+    App app(fixture.document, fixture.terminal, fixture.clipboard);
+    applyPattern(app, "ERR");
+    ASSERT_EQ((std::vector<std::string>{"ERR"}), app.history().entries());
+
+    // Typing a new text and cancelling it leaves the history as it was.
+    press(app, Key::ShiftSlash);
+    type(app, "ABC");
+    EXPECT_EQ("ABC", app.inputBuffer());
+    press(app, Key::Esc);
+    EXPECT_EQ(AppState::Normal, app.state());
+    EXPECT_TRUE(app.inputBuffer().empty());
+    EXPECT_EQ((std::vector<std::string>{"ERR"}), app.history().entries());
+
+    // '/' offers ERR, not the cancelled ABC, and cancelling again changes nothing.
+    app.handleKey(charEvent("/"));
+    EXPECT_EQ("ERR", app.inputBuffer());
+    press(app, Key::Esc);
+    EXPECT_EQ((std::vector<std::string>{"ERR"}), app.history().entries());
+}
+
+TEST(AppTest, BackspaceAfterBrowsingRecomputesPositionFromText)
+{
+    AppFixture fixture(makeTraceLog(100));
+    ASSERT_TRUE(fixture.open);
+    App app(fixture.document, fixture.terminal, fixture.clipboard);
+    applyPattern(app, "ERR");
+    applyPattern(app, "WARN");
+    applyPattern(app, "INFO");
+
+    // The browsed text is edited with Backspace: it is no longer a history entry.
+    app.handleKey(charEvent("/"));
+    EXPECT_EQ("INFO", app.inputBuffer());
+    press(app, Key::Up);
+    EXPECT_EQ("WARN", app.inputBuffer());
+    press(app, Key::Backspace);
+    EXPECT_EQ("WAR", app.inputBuffer());
+    press(app, Key::Down);
+    EXPECT_EQ("WAR", app.inputBuffer());
+    press(app, Key::Up);
+    EXPECT_EQ("INFO", app.inputBuffer());
+
+    // Backspace down to the empty line: without an empty entry it is unknown text too.
+    press(app, Key::Backspace);
+    press(app, Key::Backspace);
+    press(app, Key::Backspace);
+    press(app, Key::Backspace);
+    EXPECT_TRUE(app.inputBuffer().empty());
+    press(app, Key::Down);
+    EXPECT_TRUE(app.inputBuffer().empty());
+    press(app, Key::Up);
+    EXPECT_EQ("INFO", app.inputBuffer());
+    EXPECT_EQ(AppState::Input, app.state());
+}
+
+TEST(AppTest, HistoryIsKeptInMemoryOnlyAndLeavesNoFilesOnDisk)
+{
+    TempDir dir("history");
+    const std::string logPath = dir.writeFile("trace.log", makeTraceLog(30));
+    LogDocument document;
+    std::string openError;
+    ASSERT_TRUE(document.open(logPath, FormatConfig::defaultConfig(), false, &openError)) << openError;
+    FakeTerminal terminal;
+    FakeClipboard clipboard;
+
+    const auto directoryEntries = [&dir] {
+        std::vector<std::string> names;
+        for (const auto &entry : std::filesystem::directory_iterator(dir.path()))
+            names.push_back(entry.path().filename().string());
+        return names;
+    };
+    ASSERT_EQ((std::vector<std::string>{"trace.log"}), directoryEntries());
+
+    {
+        App app(document, terminal, clipboard);
+        applyPattern(app, "ERROR");
+        applyPattern(app, "ordinary");
+        applyPattern(app, "");
+        ASSERT_EQ((std::vector<std::string>{"ERROR", "ordinary", ""}), app.history().entries());
+        app.handleKey(charEvent("q"));
+        EXPECT_FALSE(app.running());
+    }
+
+    // The session left nothing next to the log: the directory holds the log alone.
+    EXPECT_EQ((std::vector<std::string>{"trace.log"}), directoryEntries());
+
+    // A new session over the same file starts with an empty history.
+    App app(document, terminal, clipboard);
+    EXPECT_TRUE(app.history().empty());
+    app.handleKey(charEvent("/"));
+    EXPECT_EQ(AppState::Input, app.state());
+    EXPECT_TRUE(app.inputBuffer().empty());
+    press(app, Key::Up);
+    press(app, Key::Down);
+    EXPECT_TRUE(app.inputBuffer().empty());
 }
 
 TEST(AppTest, BackspaceRemovesWholeUtf8Character)

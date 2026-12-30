@@ -96,6 +96,7 @@ void App::applyInput()
 {
     if (m_Search.apply(m_InputBuffer))
     {
+        m_History.add(m_InputBuffer);
         m_State = AppState::Normal;
         m_InputBuffer.clear();
         m_TextScrollOffset = 0;
@@ -191,7 +192,10 @@ void App::handleNormalKey(const KeyEvent &event)
     if (event.key == Key::Slash || (event.key == Key::Char && event.text == "/"))
     {
         m_State = AppState::Input;
-        m_InputBuffer = m_Search.pattern();
+        // The last applied pattern of the session, which survives a reset; an
+        // empty history gives an empty line.
+        const std::optional<std::string> last = m_History.last();
+        m_InputBuffer = last ? *last : std::string();
         return;
     }
     if (event.key == Key::ShiftSlash || (event.key == Key::Char && event.text == "?"))
@@ -302,6 +306,22 @@ void App::handleInputKey(const KeyEvent &event)
     if (event.key == Key::Backspace)
     {
         removeLastUtf8Char(m_InputBuffer);
+        return;
+    }
+    // Up/Down browse the pattern history: the position is computed from the
+    // input text alone, so editing the text starts from a new position.
+    if (event.key == Key::Up)
+    {
+        std::string replacement;
+        if (m_History.older(m_InputBuffer, replacement))
+            m_InputBuffer = replacement;
+        return;
+    }
+    if (event.key == Key::Down)
+    {
+        std::string replacement;
+        if (m_History.newer(m_InputBuffer, replacement))
+            m_InputBuffer = replacement;
         return;
     }
     if (event.key == Key::Enter || (event.key == Key::CtrlM && event.ambiguousCr))

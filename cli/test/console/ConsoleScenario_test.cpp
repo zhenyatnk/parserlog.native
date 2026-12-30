@@ -4,7 +4,9 @@
 
 #include <functional>
 #include <cstdio>
+#include <filesystem>
 #include <string>
+#include <vector>
 
 using namespace parserlog::native::cli;
 using namespace parserlog::native::cli::test;
@@ -230,4 +232,120 @@ TEST(ConsoleScenarioTest, CtrlCCopiesRawContextIntoRealClipboard)
     EXPECT_EQ(expectedContextText(cli, 5, 15), clipboard);
     EXPECT_EQ(std::string::npos, clipboard.find("Найдено"));
     EXPECT_EQ(std::string::npos, clipboard.find("Скопировано"));
+}
+
+// --- Pattern history browsed with the arrow keys ----------------------------
+
+TEST(ConsoleScenarioTest, ArrowKeysBrowsePatternHistoryInInputMode)
+{
+    ConsoleCli cli;
+    std::string error;
+    ASSERT_TRUE(startWithSearch(cli, &error)) << error << cli.session().describe();
+    ConsoleSession &session = cli.session();
+
+    // Apply a second pattern: the history is now ERROR, ordinary.
+    session.send("?");
+    expectScreen(session, [](const VtScreen &screen) { return rowStartsWith(screen, 25, "/"); }, "input line");
+    session.send("ordinary");
+    expectScreen(session, [](const VtScreen &screen) { return screen.rowContains(25, "/ordinary"); }, "typed pattern");
+    session.send("\r");
+    expectScreen(session, [](const VtScreen &screen) { return screen.contains("Найдено: 36"); }, "ordinary matches");
+
+    // '/' offers the last pattern of the history.
+    session.send("/");
+    expectScreen(session, [](const VtScreen &screen) { return screen.rowContains(25, "/ordinary"); }, "'/' prefills the last pattern");
+
+    // Up replaces the line with the older pattern, Down with the newer one.
+    session.send(kEsc + "[A");
+    expectScreen(session, [](const VtScreen &screen) {
+        return screen.rowContains(25, "/ERROR") && !screen.rowContains(25, "/ordinary");
+    }, "Up shows the older pattern");
+    session.send(kEsc + "[B");
+    expectScreen(session, [](const VtScreen &screen) { return screen.rowContains(25, "/ordinary"); }, "Down shows the newer pattern");
+
+    // The browsed pattern is applied by Enter.
+    session.send(kEsc + "[A");
+    expectScreen(session, [](const VtScreen &screen) { return screen.rowContains(25, "/ERROR"); }, "Up shows the older pattern again");
+    session.send("\r");
+    expectScreen(session, [](const VtScreen &screen) {
+        return screen.contains("Найдено: 4") && screen.rowContains(25, "Поиск: ERROR");
+    }, "browsed pattern applied");
+
+    session.send("q");
+    ASSERT_TRUE(session.waitForExit()) << session.describe();
+    EXPECT_EQ(0u, session.exitCode());
+}
+
+// --- History lives in the session only ---------------------------------------
+
+namespace {
+
+std::vector<std::string> directoryEntries(const std::string &directory)
+{
+    std::vector<std::string> names;
+    for (const auto &entry : std::filesystem::directory_iterator(utf8ToWide(directory)))
+        names.push_back(wideToUtf8(entry.path().filename().wstring()));
+    return names;
+}
+
+// Applies a pattern through real input starting from an empty line (Shift+/).
+void typePatternAndApply(ConsoleSession &session, const std::string &pattern, const char *matches)
+{
+    session.send("?");
+    expectScreen(session, [](const VtScreen &screen) { return rowStartsWith(screen, 25, "/"); }, "input line");
+    session.send(pattern);
+    expectScreen(session, [&pattern](const VtScreen &screen) { return screen.rowContains(25, "/" + pattern); }, "typed pattern");
+    session.send("\r");
+    expectScreen(session, [matches](const VtScreen &screen) { return screen.contains(matches); }, "pattern applied");
+}
+
+} // namespace
+
+TEST(ConsoleScenarioTest, PatternHistoryIsNotPersistedAcrossRestarts)
+{
+    // The working directory and the log share one temporary directory: after
+    // two sessions it must still contain the log alone.
+    TempDir dir("console_history");
+    const std::string logPath = dir.writeFile("trace.log", joinLines(consoleLogLines(), 0, 39, "\n") + "\n");
+    const std::vector<std::string> logOnly = {"trace.log"};
+    ASSERT_EQ(logOnly, directoryEntries(dir.path()));
+    std::string error;
+
+    // First session: two patterns are applied, so the history is ERROR, ordinary.
+    ConsoleSession first;
+    ASSERT_TRUE(first.start(cliExecutablePath(), {logPath}, dir.path(), kConsoleWidth, kConsoleHeight, &error)) << error;
+    ASSERT_TRUE(first.waitForText("Введите /")) << first.describe();
+    typePatternAndApply(first, "ERROR", "Найдено: 4");
+    typePatternAndApply(first, "ordinary", "Найдено: 36");
+    first.send("/");
+    expectScreen(first, [](const VtScreen &screen) { return screen.rowContains(25, "/ordinary"); }, "'/' offers the last pattern");
+    // Enter leaves the input mode (where 'q' would be a plain character).
+    first.send("\r");
+    expectScreen(first, [](const VtScreen &screen) { return screen.rowContains(25, "Поиск: ordinary"); }, "pattern re-applied");
+    first.send("q");
+    ASSERT_TRUE(first.waitForExit()) << first.describe();
+    EXPECT_EQ(0u, first.exitCode());
+
+    // The history stayed in memory: nothing was written next to the log or into the working directory.
+    EXPECT_EQ(logOnly, directoryEntries(dir.path()));
+
+    // Second session on the same file: the history is empty again. That the
+    // arrows change nothing is proven by the character typed after them ('z'
+    // occurs in no line of the log): it lands right after the slash instead
+    // of after a prefilled pattern.
+    ConsoleSession second;
+    ASSERT_TRUE(second.start(cliExecutablePath(), {logPath}, dir.path(), kConsoleWidth, kConsoleHeight, &error)) << error;
+    ASSERT_TRUE(second.waitForText("Введите /")) << second.describe();
+    second.send("/");
+    expectScreen(second, [](const VtScreen &screen) { return rowStartsWith(screen, 25, "/  "); }, "'/' opens an empty line");
+    second.send(kEsc + "[A");
+    second.send(kEsc + "[B");
+    second.send("z");
+    expectScreen(second, [](const VtScreen &screen) { return rowStartsWith(screen, 25, "/z  "); }, "arrows inserted no pattern");
+    second.send("\r");
+    expectScreen(second, [](const VtScreen &screen) { return screen.contains("Нет совпадений"); }, "typed pattern applied");
+    second.send("q");
+    ASSERT_TRUE(second.waitForExit()) << second.describe();
+    EXPECT_EQ(0u, second.exitCode());
+    EXPECT_EQ(logOnly, directoryEntries(dir.path()));
 }

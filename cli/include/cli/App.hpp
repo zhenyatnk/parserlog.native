@@ -8,6 +8,7 @@
 #include <cli/Navigator.hpp>
 #include <cli/ScreenComposer.hpp>
 #include <cli/SearchController.hpp>
+#include <cli/SearchHistory.hpp>
 #include <cli/Terminal.hpp>
 #include <cli/ThreadIndex.hpp>
 
@@ -47,6 +48,7 @@ public:
     ContextBuilder &contextBuilder() { return m_Context; }
     ThreadIndex &threadIndex() { return m_ThreadIndex; }
     ScreenComposer &composer() { return m_Composer; }
+    const SearchHistory &history() const { return m_History; }
 
 private:
     void handleNormalKey(const KeyEvent &event);
@@ -70,6 +72,7 @@ private:
     SearchController m_Search;
     Navigator m_Navigator;
     ScreenComposer m_Composer;
+    SearchHistory m_History;
 
     AppState m_State = AppState::Normal;
     ContextMode m_ContextMode = ContextMode::AllThreads;

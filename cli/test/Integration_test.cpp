@@ -1129,7 +1129,8 @@ TEST(IntegrationTest, SearchInputPrefillsOldPatternAndClearsWithShiftSlash)
     EXPECT_EQ(2u, app.search().count());
 
     // Layout-independent key codes from a non-US layout still activate input
-    // and (for Shift+/) clear it, while inside input mode Shift+/ types '?'.
+    // (pre-filling the last pattern from the history) and (for Shift+/) clear
+    // it, while inside input mode Shift+/ types '?'.
     app.handleKey(charEvent("r"));
     EXPECT_EQ(SearchState::None, app.search().state());
     KeyEvent slash;
@@ -1137,13 +1138,13 @@ TEST(IntegrationTest, SearchInputPrefillsOldPatternAndClearsWithShiftSlash)
     slash.text = ".";
     app.handleKey(slash);
     EXPECT_EQ(AppState::Input, app.state());
-    EXPECT_TRUE(app.inputBuffer().empty());
+    EXPECT_EQ("ordinary", app.inputBuffer());
     type(app, "ER");
     KeyEvent question;
     question.key = Key::ShiftSlash;
     question.text = "?";
     app.handleKey(question);
-    EXPECT_EQ("ER?", app.inputBuffer());
+    EXPECT_EQ("ordinaryER?", app.inputBuffer());
     press(app, Key::Esc);
 
     applyPattern(app, "ERROR");

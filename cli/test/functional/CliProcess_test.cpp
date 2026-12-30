@@ -49,6 +49,38 @@ TEST(CliProcessTest, ShortHelpPrintsUsageToStdOut)
     expectHelpOnStdOut(CliRunner().run({"-h"}));
 }
 
+TEST(CliProcessTest, HelpMentionsPatternHistoryAndInputModeArrows)
+{
+    const ProcessResult result = CliRunner().run({"--help"});
+    expectHelpOnStdOut(result);
+    EXPECT_NE(std::string::npos, result.out.find("история шаблонов сохраняется")) << describeProcess(result);
+    EXPECT_NE(std::string::npos, result.out.find("листают историю шаблонов")) << describeProcess(result);
+}
+
+TEST(CliProcessTest, HelpPrintsApprovedHistoryEntriesVerbatim)
+{
+    const ProcessResult result = CliRunner().run({"--help"});
+    expectHelpOnStdOut(result);
+    // The multi-line entries exactly as approved (design.md, decision 7): this
+    // also checks that the em dash and the Cyrillic text reach stdout intact.
+    const std::string out = normalizeNewlines(result.out);
+    const std::string continuation(25, ' ');
+    EXPECT_NE(std::string::npos, out.find(
+        "  Enter                  Применить введённый шаблон. Успешно применённый шаблон\n" + continuation +
+        "запоминается в истории сеанса (последний — в конце).\n")) << describeProcess(result);
+    EXPECT_NE(std::string::npos, out.find(
+        "  r                      Сброс поиска, результатов, выделения, окружения и пометок;\n" + continuation +
+        "история шаблонов сохраняется.\n")) << describeProcess(result);
+    EXPECT_NE(std::string::npos, out.find(
+        "  Up/Down, k/j           Перейти к предыдущей/следующей найденной строке.\n" + continuation +
+        "В режиме ввода Up/Down листают историю шаблонов:\n" + continuation +
+        "Up — более старый шаблон, Down — более новый.\n")) << describeProcess(result);
+    EXPECT_NE(std::string::npos, out.find(
+        "  /                      Начать ввод шаблона поиска (regex ECMAScript) с\n" + continuation +
+        "подстановкой последнего применённого шаблона\n" + continuation + "(в том числе после сброса поиска);\n" +
+        continuation + "клавиша распознаётся независимо от раскладки.\n")) << describeProcess(result);
+}
+
 TEST(CliProcessTest, VersionPrintsExactVersionToStdOut)
 {
     const ProcessResult result = CliRunner().run({"--version"});
