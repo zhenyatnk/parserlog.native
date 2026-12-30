@@ -22,13 +22,16 @@ void removeLastUtf8Char(std::string &text)
 
 } // namespace
 
-App::App(LogDocument &document, Terminal &terminal, Clipboard &clipboard)
-    : m_Document(document), m_Terminal(terminal), m_Clipboard(clipboard), m_ThreadIndex(document),
-      m_Context(document, m_ThreadIndex), m_Composer(document, m_Search, m_Context, m_Navigator, m_Marks)
+App::App(LogDocument &document, Terminal &terminal, Clipboard &clipboard, SearchHistoryStore *historyStore)
+    : m_Document(document), m_Terminal(terminal), m_Clipboard(clipboard), m_HistoryStore(historyStore),
+      m_ThreadIndex(document), m_Context(document, m_ThreadIndex),
+      m_Composer(document, m_Search, m_Context, m_Navigator, m_Marks)
 {
     m_Search.setDocument(&m_Document);
     m_Search.setMarks(&m_Marks);
     m_Navigator.clear();
+    if (m_HistoryStore)
+        m_History.setEntries(m_HistoryStore->load());
 }
 
 void App::setStatus(const std::string &message, bool isError)
@@ -97,6 +100,9 @@ void App::applyInput()
     if (m_Search.apply(m_InputBuffer))
     {
         m_History.add(m_InputBuffer);
+        // Persisted at once, so that the pattern survives even an abnormal exit.
+        if (m_HistoryStore)
+            m_HistoryStore->save(m_History.entries());
         m_State = AppState::Normal;
         m_InputBuffer.clear();
         m_TextScrollOffset = 0;
@@ -192,8 +198,8 @@ void App::handleNormalKey(const KeyEvent &event)
     if (event.key == Key::Slash || (event.key == Key::Char && event.text == "/"))
     {
         m_State = AppState::Input;
-        // The last applied pattern of the session, which survives a reset; an
-        // empty history gives an empty line.
+        // The last applied pattern of the history, which survives a reset and
+        // a restart; an empty history gives an empty line.
         const std::optional<std::string> last = m_History.last();
         m_InputBuffer = last ? *last : std::string();
         return;

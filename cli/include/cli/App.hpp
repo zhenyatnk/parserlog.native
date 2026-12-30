@@ -9,6 +9,7 @@
 #include <cli/ScreenComposer.hpp>
 #include <cli/SearchController.hpp>
 #include <cli/SearchHistory.hpp>
+#include <cli/SearchHistoryStore.hpp>
 #include <cli/Terminal.hpp>
 #include <cli/ThreadIndex.hpp>
 
@@ -27,7 +28,12 @@ enum class AppState
 class App
 {
 public:
-    App(LogDocument &document, Terminal &terminal, Clipboard &clipboard);
+    // historyStore keeps the search history between runs: it is read when the
+    // App is created and written after every successfully applied pattern.
+    // Without a store (--no-history, the unit tests) the history lives in
+    // memory only.
+    App(LogDocument &document, Terminal &terminal, Clipboard &clipboard,
+        SearchHistoryStore *historyStore = nullptr);
 
     void run();
     void render();
@@ -66,6 +72,7 @@ private:
     LogDocument &m_Document;
     Terminal &m_Terminal;
     Clipboard &m_Clipboard;
+    SearchHistoryStore *m_HistoryStore = nullptr;
     ThreadIndex m_ThreadIndex;
     ContextBuilder m_Context;
     GroupMarks m_Marks;

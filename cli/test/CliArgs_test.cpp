@@ -55,13 +55,33 @@ TEST(CliArgsTest, HelpTextMentionsPatternHistoryAndInputModeArrows)
 {
     const std::string text = helpText();
     EXPECT_NE(std::string::npos, text.find("в том числе после сброса поиска"));
-    EXPECT_NE(std::string::npos, text.find("истории сеанса"));
+    EXPECT_NE(std::string::npos, text.find("истории шаблонов"));
     EXPECT_NE(std::string::npos, text.find("последний — в конце"));
+    EXPECT_NE(std::string::npos, text.find("сохраняется в файле истории между запусками"));
     EXPECT_NE(std::string::npos, text.find("история шаблонов сохраняется"));
     EXPECT_NE(std::string::npos, text.find("листают историю шаблонов"));
     EXPECT_NE(std::string::npos, text.find("Up — более старый"));
     EXPECT_NE(std::string::npos, text.find("Down — более новый"));
     EXPECT_NE(std::string::npos, text.find("Перейти к предыдущей/следующей найденной строке"));
+    // The history is no longer bound to the session.
+    EXPECT_EQ(std::string::npos, text.find("истории сеанса"));
+}
+
+TEST(CliArgsTest, HelpTextMentionsHistoryOptions)
+{
+    const std::string text = helpText();
+    EXPECT_NE(std::string::npos, text.find("  --history <файл>       Файл истории шаблонов поиска (JSON) вместо стандартного\n"));
+    EXPECT_NE(std::string::npos, text.find("%APPDATA%\\parserlog.native\\\n"));
+    EXPECT_NE(std::string::npos, text.find("search-history.json в Windows или\n"));
+    EXPECT_NE(std::string::npos, text.find("$XDG_DATA_HOME/parserlog.native/search-history.json\n"));
+    EXPECT_NE(std::string::npos, text.find("Хранит шаблоны открытым текстом."));
+    EXPECT_NE(std::string::npos, text.find("не вместе с --no-history."));
+    EXPECT_NE(std::string::npos, text.find("  --no-history           Не читать и не записывать историю шаблонов поиска —\n"));
+    EXPECT_NE(std::string::npos, text.find("только в памяти за сеанс."));
+    EXPECT_NE(std::string::npos, text.find("вместе с --history."));
+    EXPECT_NE(std::string::npos, text.find("вместе с --no-history."));
+    // Both options are also named in the usage line.
+    EXPECT_NE(std::string::npos, usageText().find("[--history <файл> | --no-history]"));
 }
 
 TEST(CliArgsTest, HelpTextHistoryEntriesMatchApprovedWording)
@@ -76,7 +96,8 @@ TEST(CliArgsTest, HelpTextHistoryEntriesMatchApprovedWording)
         "Пустой шаблон совпадает со всеми строками.\n"));
     EXPECT_NE(std::string::npos, text.find(
         "  Enter                  Применить введённый шаблон. Успешно применённый шаблон\n" + continuation +
-        "запоминается в истории сеанса (последний — в конце).\n"));
+        "запоминается в истории шаблонов (последний — в конце)\n" + continuation +
+        "и сохраняется в файле истории между запусками.\n"));
     EXPECT_NE(std::string::npos, text.find(
         "  r                      Сброс поиска, результатов, выделения, окружения и пометок;\n" + continuation +
         "история шаблонов сохраняется.\n"));
@@ -84,6 +105,18 @@ TEST(CliArgsTest, HelpTextHistoryEntriesMatchApprovedWording)
         "  Up/Down, k/j           Перейти к предыдущей/следующей найденной строке.\n" + continuation +
         "В режиме ввода Up/Down листают историю шаблонов:\n" + continuation +
         "Up — более старый шаблон, Down — более новый.\n"));
+    // The option entries, verbatim.
+    EXPECT_NE(std::string::npos, text.find(
+        "  --history <файл>       Файл истории шаблонов поиска (JSON) вместо стандартного\n" + continuation +
+        "в профиле пользователя: %APPDATA%\\parserlog.native\\\n" + continuation +
+        "search-history.json в Windows или\n" + continuation +
+        "$XDG_DATA_HOME/parserlog.native/search-history.json\n" + continuation +
+        "в POSIX. Хранит шаблоны открытым текстом. Не более\n" + continuation +
+        "одного раза и не вместе с --no-history.\n"));
+    EXPECT_NE(std::string::npos, text.find(
+        "  --no-history           Не читать и не записывать историю шаблонов поиска —\n" + continuation +
+        "только в памяти за сеанс. Не более одного раза и не\n" + continuation +
+        "вместе с --history.\n"));
 }
 
 TEST(CliArgsTest, HelpHotkeyTableKeepsDescriptionColumnAligned)
@@ -191,4 +224,138 @@ TEST(CliArgsTest, DoubleDashAllowsPathStartingWithDash)
 
     const auto withoutSeparator = parse({"parserlog.native_cli", "-log.txt"});
     ASSERT_EQ(CliParseResult::Status::Error, withoutSeparator.status);
+}
+
+// --- History options ---------------------------------------------------------
+
+TEST(CliArgsTest, HistoryOptionsAreOffByDefault)
+{
+    const auto result = parse({"parserlog.native_cli", "a.log"});
+    ASSERT_EQ(CliParseResult::Status::Ok, result.status);
+    EXPECT_FALSE(result.options.hasHistory);
+    EXPECT_TRUE(result.options.historyPath.empty());
+    EXPECT_FALSE(result.options.noHistory);
+}
+
+TEST(CliArgsTest, HistoryOptionTakesValueInAnyOrder)
+{
+    const auto before = parse({"parserlog.native_cli", "--history", "h.json", "a.log"});
+    ASSERT_EQ(CliParseResult::Status::Ok, before.status);
+    EXPECT_TRUE(before.options.hasHistory);
+    EXPECT_EQ("h.json", before.options.historyPath);
+    EXPECT_FALSE(before.options.noHistory);
+    EXPECT_EQ("a.log", before.options.logPath);
+
+    const auto after = parse({"parserlog.native_cli", "a.log", "--history", "dir/history.json"});
+    ASSERT_EQ(CliParseResult::Status::Ok, after.status);
+    EXPECT_TRUE(after.options.hasHistory);
+    EXPECT_EQ("dir/history.json", after.options.historyPath);
+    EXPECT_EQ("a.log", after.options.logPath);
+
+    // Together with --config in both orders; the value of --history is never
+    // mistaken for the log path.
+    const std::vector<std::vector<std::string>> orders = {
+        {"parserlog.native_cli", "--config", "c.json", "--history", "h.json", "a.log"},
+        {"parserlog.native_cli", "--history", "h.json", "--config", "c.json", "a.log"},
+        {"parserlog.native_cli", "a.log", "--history", "h.json", "--config", "c.json"},
+        {"parserlog.native_cli", "--history", "a.log", "--config", "c.json", "b.log"},
+    };
+    for (const auto &args : orders)
+    {
+        const auto result = parse(args);
+        ASSERT_EQ(CliParseResult::Status::Ok, result.status) << result.error;
+        EXPECT_TRUE(result.options.hasConfig);
+        EXPECT_TRUE(result.options.hasHistory);
+        EXPECT_FALSE(result.options.noHistory);
+    }
+    const auto last = parse(orders.back());
+    EXPECT_EQ("a.log", last.options.historyPath);
+    EXPECT_EQ("b.log", last.options.logPath);
+}
+
+TEST(CliArgsTest, NoHistoryFlagSetsOption)
+{
+    const auto result = parse({"parserlog.native_cli", "--no-history", "a.log"});
+    ASSERT_EQ(CliParseResult::Status::Ok, result.status);
+    EXPECT_TRUE(result.options.noHistory);
+    EXPECT_FALSE(result.options.hasHistory);
+    EXPECT_TRUE(result.options.historyPath.empty());
+    EXPECT_EQ("a.log", result.options.logPath);
+}
+
+TEST(CliArgsTest, HistoryWithoutValueIsError)
+{
+    const auto bare = parse({"parserlog.native_cli", "--history"});
+    ASSERT_EQ(CliParseResult::Status::Error, bare.status);
+    EXPECT_NE(std::string::npos, bare.error.find("--history"));
+
+    const auto last = parse({"parserlog.native_cli", "a.log", "--history"});
+    ASSERT_EQ(CliParseResult::Status::Error, last.status);
+    EXPECT_NE(std::string::npos, last.error.find("требует значения"));
+
+    const auto empty = parse({"parserlog.native_cli", "--history", "", "a.log"});
+    ASSERT_EQ(CliParseResult::Status::Error, empty.status);
+    EXPECT_NE(std::string::npos, empty.error.find("непустого значения"));
+}
+
+TEST(CliArgsTest, HistoryRepeatedIsError)
+{
+    const auto result = parse({"parserlog.native_cli", "--history", "a.json", "--history", "b.json", "log.txt"});
+    ASSERT_EQ(CliParseResult::Status::Error, result.status);
+    EXPECT_NE(std::string::npos, result.error.find("--history"));
+    EXPECT_NE(std::string::npos, result.error.find("более одного раза"));
+}
+
+TEST(CliArgsTest, NoHistoryRepeatedIsError)
+{
+    const auto result = parse({"parserlog.native_cli", "--no-history", "--no-history", "log.txt"});
+    ASSERT_EQ(CliParseResult::Status::Error, result.status);
+    EXPECT_NE(std::string::npos, result.error.find("--no-history"));
+    EXPECT_NE(std::string::npos, result.error.find("более одного раза"));
+}
+
+TEST(CliArgsTest, HistoryAndNoHistoryTogetherIsErrorInAnyOrder)
+{
+    for (const std::vector<std::string> args : {
+             std::vector<std::string>{"parserlog.native_cli", "--history", "h.json", "--no-history", "a.log"},
+             std::vector<std::string>{"parserlog.native_cli", "--no-history", "a.log", "--history", "h.json"},
+         })
+    {
+        const auto result = parse(args);
+        ASSERT_EQ(CliParseResult::Status::Error, result.status) << result.error;
+        EXPECT_NE(std::string::npos, result.error.find("--history")) << result.error;
+        EXPECT_NE(std::string::npos, result.error.find("--no-history")) << result.error;
+        EXPECT_NE(std::string::npos, result.error.find("нельзя указывать вместе")) << result.error;
+        EXPECT_TRUE(result.error.find("более одного раза") == std::string::npos) << result.error;
+    }
+}
+
+TEST(CliArgsTest, DoubleDashMakesHistoryWordsPositional)
+{
+    const auto result = parse({"parserlog.native_cli", "--no-history", "--", "--history"});
+    ASSERT_EQ(CliParseResult::Status::Ok, result.status);
+    EXPECT_TRUE(result.options.noHistory);
+    EXPECT_FALSE(result.options.hasHistory);
+    EXPECT_EQ("--history", result.options.logPath);
+
+    const auto single = parse({"parserlog.native_cli", "--", "--no-history"});
+    ASSERT_EQ(CliParseResult::Status::Ok, single.status);
+    EXPECT_FALSE(single.options.noHistory);
+    EXPECT_EQ("--no-history", single.options.logPath);
+}
+
+TEST(CliArgsTest, HelpAndVersionTakePriorityOverHistoryOptions)
+{
+    // --help/--version return as soon as they are reached, whatever options
+    // precede them.
+    const auto help = parse({"parserlog.native_cli", "--history", "h.json", "--help"});
+    ASSERT_EQ(CliParseResult::Status::Help, help.status);
+    EXPECT_TRUE(help.options.hasHistory);
+
+    const auto version = parse({"parserlog.native_cli", "--no-history", "--version"});
+    ASSERT_EQ(CliParseResult::Status::Version, version.status);
+
+    // An error that comes first is reported first, as with --config.
+    const auto conflict = parse({"parserlog.native_cli", "--no-history", "--history", "h.json", "--help"});
+    ASSERT_EQ(CliParseResult::Status::Error, conflict.status);
 }

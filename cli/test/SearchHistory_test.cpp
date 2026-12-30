@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -198,4 +199,79 @@ TEST(SearchHistoryTest, LookupDistinguishesPrefixesAndWhitespace)
     std::string out = "keep";
     EXPECT_FALSE(history.newer("ERROR ", out));
     EXPECT_EQ("keep", out);
+}
+
+// --- Limit ------------------------------------------------------------------
+
+namespace {
+
+Entries numberedEntries(std::size_t count)
+{
+    Entries entries;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        char name[16];
+        std::snprintf(name, sizeof(name), "p%03zu", i);
+        entries.push_back(name);
+    }
+    return entries;
+}
+
+} // namespace
+
+TEST(SearchHistoryTest, AddDropsOldestEntriesOverTheLimit)
+{
+    SearchHistory history;
+    const Entries all = numberedEntries(SearchHistory::kMaxEntries + 1);
+    for (const std::string &pattern : all)
+        history.add(pattern);
+    // The oldest entry is gone; the others keep their order, the newest is last.
+    const Entries expected(all.begin() + 1, all.end());
+    EXPECT_EQ(expected, history.entries());
+    ASSERT_TRUE(history.last().has_value());
+    EXPECT_EQ(all.back(), history.last().value());
+}
+
+TEST(SearchHistoryTest, ReaddingKeepsTheLimitAndMovesTheEntryToEnd)
+{
+    SearchHistory history;
+    const Entries all = numberedEntries(SearchHistory::kMaxEntries);
+    for (const std::string &pattern : all)
+        history.add(pattern);
+    history.add(all[0]);
+    Entries expected(all.begin() + 1, all.end());
+    expected.push_back(all[0]);
+    EXPECT_EQ(expected, history.entries());
+}
+
+TEST(SearchHistoryTest, SetEntriesReplacesHistoryAndDropsOldestOverTheLimit)
+{
+    SearchHistory history = historyWith({"stale"});
+    const Entries loaded = numberedEntries(SearchHistory::kMaxEntries + 1);
+    history.setEntries(loaded);
+    // Of the 101 loaded entries the last 100 survive, in their order.
+    const Entries expected(loaded.begin() + 1, loaded.end());
+    EXPECT_EQ(expected, history.entries());
+    ASSERT_TRUE(history.last().has_value());
+    EXPECT_EQ(loaded.back(), history.last().value());
+    // The dropped oldest entry is no longer reachable with the arrows.
+    std::string out = "keep";
+    EXPECT_FALSE(history.older(loaded[1], out));
+    EXPECT_EQ("keep", out);
+    expectOlder(history, loaded[2], loaded[1]);
+}
+
+TEST(SearchHistoryTest, SetEntriesKeepsLastOccurrenceOfDuplicates)
+{
+    SearchHistory history = historyWith({"stale"});
+    history.setEntries(Entries({"a", "b", "a", "c"}));
+    EXPECT_EQ(Entries({"b", "a", "c"}), history.entries());
+}
+
+TEST(SearchHistoryTest, SetEntriesWithEmptyListClearsHistory)
+{
+    SearchHistory history = historyWith({"a", "b"});
+    history.setEntries(Entries());
+    EXPECT_TRUE(history.empty());
+    EXPECT_FALSE(history.last().has_value());
 }

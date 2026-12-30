@@ -17,7 +17,7 @@ std::string versionText()
 
 std::string usageText()
 {
-    return "Использование: parserlog.native_cli [--config <путь>] <файл лога>\n";
+    return "Использование: parserlog.native_cli [--config <путь>] [--history <файл> | --no-history] <файл лога>\n";
 }
 
 std::string helpText()
@@ -36,6 +36,15 @@ std::string helpText()
         << "  --config <путь>        JSON-файл со схемой формата лога. Указывается\n"
         << "                         не более одного раза; файл должен существовать\n"
         << "                         и проходить проверку схемы.\n"
+        << "  --history <файл>       Файл истории шаблонов поиска (JSON) вместо стандартного\n"
+        << "                         в профиле пользователя: %APPDATA%\\parserlog.native\\\n"
+        << "                         search-history.json в Windows или\n"
+        << "                         $XDG_DATA_HOME/parserlog.native/search-history.json\n"
+        << "                         в POSIX. Хранит шаблоны открытым текстом. Не более\n"
+        << "                         одного раза и не вместе с --no-history.\n"
+        << "  --no-history           Не читать и не записывать историю шаблонов поиска —\n"
+        << "                         только в памяти за сеанс. Не более одного раза и не\n"
+        << "                         вместе с --history.\n"
         << "  --                     Завершить список опций (для путей, начинающихся с '-').\n"
         << "\n"
         << "Выбор конфигурации:\n"
@@ -54,7 +63,8 @@ std::string helpText()
         << "                         подставленный прежний шаблон).\n"
         << "                         В режиме ввода вводит символ (например, '?').\n"
         << "  Enter                  Применить введённый шаблон. Успешно применённый шаблон\n"
-        << "                         запоминается в истории сеанса (последний — в конце).\n"
+        << "                         запоминается в истории шаблонов (последний — в конце)\n"
+        << "                         и сохраняется в файле истории между запусками.\n"
         << "  Esc                    Отменить ввод; в обычном режиме сбросить поиск.\n"
         << "  r                      Сброс поиска, результатов, выделения, окружения и пометок;\n"
         << "                         история шаблонов сохраняется.\n"
@@ -121,6 +131,55 @@ CliParseResult parseCliArgs(int argc, char **argv)
             }
             result.options.hasConfig = true;
             result.options.configPath = value;
+            ++i;
+            continue;
+        }
+        if (!endOfOptions && arg == "--no-history")
+        {
+            if (result.options.noHistory)
+            {
+                result.status = CliParseResult::Status::Error;
+                result.error = "опция '--no-history' указана более одного раза";
+                return result;
+            }
+            if (result.options.hasHistory)
+            {
+                result.status = CliParseResult::Status::Error;
+                result.error = "опции '--history' и '--no-history' нельзя указывать вместе";
+                return result;
+            }
+            result.options.noHistory = true;
+            continue;
+        }
+        if (!endOfOptions && arg == "--history")
+        {
+            if (result.options.hasHistory)
+            {
+                result.status = CliParseResult::Status::Error;
+                result.error = "опция '--history' указана более одного раза";
+                return result;
+            }
+            if (result.options.noHistory)
+            {
+                result.status = CliParseResult::Status::Error;
+                result.error = "опции '--history' и '--no-history' нельзя указывать вместе";
+                return result;
+            }
+            if (i + 1 >= argc)
+            {
+                result.status = CliParseResult::Status::Error;
+                result.error = "опция '--history' требует значения";
+                return result;
+            }
+            const std::string value = argv[i + 1] ? argv[i + 1] : "";
+            if (value.empty())
+            {
+                result.status = CliParseResult::Status::Error;
+                result.error = "опция '--history' требует непустого значения";
+                return result;
+            }
+            result.options.hasHistory = true;
+            result.options.historyPath = value;
             ++i;
             continue;
         }

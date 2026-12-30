@@ -57,6 +57,16 @@ inline std::string joinLines(const std::vector<std::string> &lines, std::size_t 
     return result;
 }
 
+// Arguments of the CLI for a scenario: the log plus the history option. The
+// tests must neither read nor write the real profile of the user, so every
+// scenario runs with --no-history unless it names its own history file.
+inline std::vector<std::string> consoleArguments(const std::string &logPath, const std::string &historyPath = std::string())
+{
+    if (historyPath.empty())
+        return {"--no-history", logPath};
+    return {"--history", historyPath, logPath};
+}
+
 // Starts the CLI on a temp log inside a pseudo console of the default size.
 class ConsoleCli
 {
@@ -68,7 +78,7 @@ public:
 
     bool start(std::string *error, int width = kConsoleWidth, int height = kConsoleHeight)
     {
-        return m_Session.start(cliExecutablePath(), {m_Log.path()}, std::string(), width, height, error);
+        return m_Session.start(cliExecutablePath(), consoleArguments(m_Log.path()), std::string(), width, height, error);
     }
 
     ConsoleSession &session() { return m_Session; }
